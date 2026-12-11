@@ -15,8 +15,6 @@ __pycache__/
 
 # Development / test artefacts
 qa/
-test_email_preview.py
-test_email_preview.html
 *.bat
 *.sh
 *.md

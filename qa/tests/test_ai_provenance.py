@@ -1,6 +1,7 @@
 """
-Tests for AI-screening provenance, reviewer-AI agreement, and the
-heterogeneity/sensitivity protocol fields (PRISMA items 8, 13e, 13f, 23c).
+Tests for AI-screening provenance, reviewer-AI agreement, the
+heterogeneity/sensitivity and eligibility-criteria protocol fields
+(PRISMA items 5, 8, 13e, 13f, 23c), and the screening prompt/backends.
 """
 import io
 import json
@@ -154,3 +155,175 @@ def test_protocol_saves_heterogeneity_and_sensitivity(client):
     proto = data.get("protocol", data)
     assert proto["heterogeneityMethod"] == "Subgroup by setting"
     assert proto["sensitivityMethod"] == "None performed"
+
+
+# --- Eligibility criteria in the Review Protocol (PRISMA item 5) ---
+
+def test_protocol_saves_inclusion_and_exclusion_criteria(client):
+    resp = client.post("/api/protocol", json={
+        "inclusionCriteria": "Primary empirical studies",
+        "exclusionCriteria": "Position papers",
+    })
+    assert resp.status_code == 200
+    data = client.get("/api/protocol").get_json()
+    proto = data.get("protocol", data)
+    assert proto["inclusionCriteria"] == "Primary empirical studies"
+    assert proto["exclusionCriteria"] == "Position papers"
+
+
+def test_screening_prompt_includes_protocol_criteria_and_filters():
+    import app as rsp_app
+    prompt = rsp_app._build_screening_prompt(
+        {"researchQuestions": "RQ1", "inclusionCriteria": "Primary empirical studies",
+         "exclusionCriteria": "Position papers"},
+        {"includeTerms": ["agile"], "excludeTerms": ["hardware"], "yearFrom": 2015},
+        "agile AND certification")
+    assert "Inclusion criteria: Primary empirical studies" in prompt
+    assert "Exclusion criteria: Position papers" in prompt
+    assert "Search filters already applied: papers should relate to: agile" in prompt
+    assert "publication year 2015-*" in prompt
+
+
+def test_screening_prompt_omits_empty_criteria():
+    import app as rsp_app
+    prompt = rsp_app._build_screening_prompt({}, {}, "")
+    assert "Inclusion criteria" not in prompt
+    assert "Exclusion criteria" not in prompt
+    assert "Search filters" not in prompt
+    assert '"decision"' in prompt
+
+
+# --- OpenAI-compatible backends that reject `temperature` ---
+
+class _FakeResp:
+    def __init__(self, code, payload=None, text=""):
+        self.status_code, self._payload, self.text = code, payload, text
+
+    def json(self):
+        return self._payload
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            import requests
+            raise requests.exceptions.HTTPError(response=self)
+
+
+_OPENAI_CFG = {"provider": "openai", "endpoint": "https://api.openai.com/v1", "model": "gpt-5",
+               "apiKey": "k", "vendor": "openai", "profiles": {}}
+
+
+def test_openai_chat_retries_without_temperature(monkeypatch):
+    import app as rsp_app
+    calls = []
+
+    def fake_post(url, headers=None, json=None, timeout=None):
+        calls.append(dict(json))
+        if "temperature" in json:
+            return _FakeResp(400, text='{"error": {"message": "Unsupported value: '
+                                       "'temperature' does not support 0 with this model.\"}}")
+        return _FakeResp(200, {"choices": [{"message": {"content": '{"ok": true}'}}]})
+
+    monkeypatch.setattr(rsp_app.requests, "post", fake_post)
+    assert rsp_app._ai_chat(dict(_OPENAI_CFG), "sys", "user") == '{"ok": true}'
+    assert len(calls) == 2
+    assert calls[0]["temperature"] == 0
+    assert "temperature" not in calls[1]
+
+
+def test_openai_chat_keeps_temperature_when_accepted(monkeypatch):
+    import app as rsp_app
+    calls = []
+
+    def fake_post(url, headers=None, json=None, timeout=None):
+        calls.append(dict(json))
+        return _FakeResp(200, {"choices": [{"message": {"content": "x"}}]})
+
+    monkeypatch.setattr(rsp_app.requests, "post", fake_post)
+    rsp_app._ai_chat(dict(_OPENAI_CFG), "sys", "user")
+    assert len(calls) == 1
+    assert calls[0]["temperature"] == 0
+
+
+def test_openai_chat_other_400_is_not_retried(monkeypatch):
+    import app as rsp_app
+    import requests
+    calls = []
+
+    def fake_post(url, headers=None, json=None, timeout=None):
+        calls.append(1)
+        return _FakeResp(400, text='{"error": {"message": "bad model"}}')
+
+    monkeypatch.setattr(rsp_app.requests, "post", fake_post)
+    with pytest.raises(requests.exceptions.HTTPError):
+        rsp_app._ai_chat(dict(_OPENAI_CFG), "sys", "user")
+    assert len(calls) == 1
+
+
+# --- Ollama: thinking switched off for screening ---
+
+_OLLAMA_CFG = {"provider": "ollama", "endpoint": "http://localhost:11434", "model": "qwen3.6:27b",
+               "apiKey": "", "vendor": "ollama", "profiles": {}}
+
+
+def test_ollama_chat_switches_thinking_off(monkeypatch):
+    import app as rsp_app
+    calls = []
+
+    def fake_post(url, headers=None, json=None, timeout=None):
+        calls.append((url, dict(json)))
+        return _FakeResp(200, {"message": {"content": '{"ok": true}'}})
+
+    monkeypatch.setattr(rsp_app.requests, "post", fake_post)
+    assert rsp_app._ai_chat(dict(_OLLAMA_CFG), "sys", "user") == '{"ok": true}'
+    assert len(calls) == 1 and calls[0][0].endswith("/api/chat")
+    assert calls[0][1]["think"] is False and calls[0][1]["format"] == "json"
+
+
+def test_ollama_chat_passes_reasoning_and_model_options(monkeypatch):
+    import app as rsp_app
+    calls = []
+
+    def fake_post(url, headers=None, json=None, timeout=None):
+        calls.append(dict(json))
+        return _FakeResp(200, {"message": {"content": '{"ok": true}'}})
+
+    monkeypatch.setattr(rsp_app.requests, "post", fake_post)
+    rsp_app._ai_chat(dict(_OLLAMA_CFG), "sys", "user", think=True, options={"num_ctx": 12288, "num_predict": 700})
+    assert calls[0]["think"] is True
+    assert calls[0]["options"] == {"temperature": 0, "num_ctx": 12288, "num_predict": 700}
+
+
+def test_ollama_chat_retries_without_think_on_an_older_server(monkeypatch):
+    import app as rsp_app
+    calls = []
+
+    def fake_post(url, headers=None, json=None, timeout=None):
+        calls.append(dict(json))
+        if "think" in json:
+            return _FakeResp(400, text='{"error": "json: unknown field \\"think\\""}')
+        return _FakeResp(200, {"message": {"content": "x"}})
+
+    monkeypatch.setattr(rsp_app.requests, "post", fake_post)
+    rsp_app._ai_chat(dict(_OLLAMA_CFG), "sys", "user")
+    assert len(calls) == 2 and "think" not in calls[1]
+
+
+def test_ollama_other_400_is_not_retried(monkeypatch):
+    import app as rsp_app
+    import requests
+    calls = []
+
+    def fake_post(url, headers=None, json=None, timeout=None):
+        calls.append(1)
+        return _FakeResp(400, text='{"error": "model not found"}')
+
+    monkeypatch.setattr(rsp_app.requests, "post", fake_post)
+    with pytest.raises(requests.exceptions.HTTPError):
+        rsp_app._ai_chat(dict(_OLLAMA_CFG), "sys", "user")
+    assert len(calls) == 1
+
+
+def test_reasoning_left_in_the_reply_is_ignored():
+    import app as rsp_app
+    reply = '<think>Is {it} relevant? Maybe {"decision": "exclude"}.</think>\n{"decision": "include", "reason": "fits", "confidence": 80}'
+    assert rsp_app._extract_json_object(reply)["decision"] == "include"

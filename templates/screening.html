@@ -151,6 +151,14 @@
     .reason-row select, .reason-row input { margin-bottom: 0; font-size: 0.85rem; }
     .reason-row select { min-width: 200px; width: auto; }
     .reason-row input { flex: 1; min-width: 180px; }
+    .reason-codes { flex-basis: 100%; display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: .3rem .6rem; }
+    .reason-codes label { display: flex; align-items: center; gap: .4rem; padding: .28rem .5rem; border: 1px solid var(--c-border); border-radius: var(--r-md);
+        font-size: var(--text-sm); color: var(--c-text); cursor: pointer; min-width: 0; }
+    .reason-codes label input { flex: 0 0 auto; min-width: 0; width: auto; margin: 0; }
+    .reason-codes label span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .reason-codes label:has(input:checked) { border-color: #fca5a5; background: var(--c-danger-bg); }
+    .reason-codes label.primary { border-color: var(--c-danger); font-weight: 700; }
+    .reason-primary { flex-basis: 100%; font-size: var(--text-xs); color: var(--c-text-2); margin: 0; }
 
     /* ── Tabs ──────────────────────────────────────────────── */
     .tab-bar {
@@ -275,6 +283,7 @@
             <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
                 <a class="btn btn-neutral btn-sm" id="fullTextLink" style="display:none;">Full-text screening</a>
                 <a class="btn btn-neutral btn-sm" id="dualScreeningLink" style="display:none;">Two-reviewer screening</a>
+                <a class="btn btn-neutral btn-sm" id="agentScreeningLink" style="display:none;" title="Two AI agents screen every paper; you calibrate them and decide their disagreements">AI agents</a>
                 <button class="btn btn-neutral btn-sm" id="btnAiBatch" onclick="askAiBatch()" style="display:none;" title="Ask the configured local LLM to suggest a decision for every unscreened paper"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.5l1.4 3.4 3.6.3-2.7 2.4.8 3.5L8 9.2l-3.1 1.9.8-3.5L3 5.2l3.6-.3z"/></svg> AI-suggest unscreened</button>
                 <button class="btn btn-danger btn-sm" onclick="resetDecisions()" title="Clear all screening decisions"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><line x1="2" y1="4.5" x2="14" y2="4.5"/><path d="M5.5 4.5V3a.5.5 0 01.5-.5h4a.5.5 0 01.5.5v1.5"/><path d="M3.5 4.5l.8 8a1 1 0 001 .9h5.4a1 1 0 001-.9l.8-8"/></svg> Reset All</button>
                 <button class="btn btn-purple btn-sm" onclick="exportScreeningCSV()" title="Export decisions as CSV"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v9M4 8l4 4 4-4"/><line x1="2" y1="14" x2="14" y2="14"/></svg> Export CSV</button>
@@ -345,6 +354,8 @@
                 </div>
                 <div class="reason-row" id="reasonRow">
                     <label style="font-size:var(--text-sm); font-weight:600; color:var(--c-text-2); white-space:nowrap;">Reason:</label>
+                    <div id="reasonCodes" class="reason-codes" style="display:none;" role="group" aria-label="Exclusion criteria: tick every one that applies"></div>
+                    <p id="reasonPrimary" class="reason-primary" style="display:none;"></p>
                     <select id="reasonPreset" onchange="syncReasonPreset()">
                         <option value="">— select reason —</option>
                         <option value="Out of scope / irrelevant topic">Out of scope / irrelevant topic</option>
@@ -410,6 +421,8 @@
     let _decisions = {};   // { paperId: { decision, reason, ts } }
     let _current   = 0;
     let _pendingDecision = null;  // 'include'|'exclude'|'unsure' before reason confirmed
+    let _pendingCodes = [];       // protocol criterion codes of the exclusion being saved (primary first)
+    let _protocolExclusions = [];  // [{code, text, short}] from the Review Protocol
     let _decisionSaving = false;
     let _runId     = null;        // null = localStorage mode, string = server mode
     let _searchId  = null;
@@ -425,6 +438,46 @@
     });
 
     // ── Init ──────────────────────────────────────────────────
+    // When the Review Protocol has coded exclusion criteria (EC1, EC2, ...), offer them as the
+    // exclusion reasons, so each exclusion keeps its code and PRISMA counts exclusions by criterion.
+    async function loadProtocolExclusions() {
+        try {
+            const c = await fetch('/api/protocol/criteria').then(r => r.json());
+            _protocolExclusions = c.exclusion || [];
+        } catch (e) { _protocolExclusions = []; }
+        if (!_protocolExclusions.length) return;
+        // Tick every criterion that applies; the first in the protocol's order is the primary code PRISMA counts.
+        const box = document.getElementById('reasonCodes');
+        box.replaceChildren(..._protocolExclusions.map(c => {
+            const label = document.createElement('label');
+            label.title = c.text;
+            const input = document.createElement('input');
+            input.type = 'checkbox'; input.value = c.code;
+            const text = document.createElement('span');
+            text.textContent = `${c.code} — ${c.short}`;
+            label.append(input, text);
+            return label;
+        }));
+        box.addEventListener('change', updateReasonPrimary);
+        box.style.display = '';
+        document.getElementById('reasonPrimary').style.display = '';
+        document.getElementById('reasonPreset').style.display = 'none';
+        const note = document.getElementById('reasonCustom');
+        note.style.display = 'block';
+        note.placeholder = 'Note (optional; required when no criterion is ticked)';
+        updateReasonPrimary();
+    }
+    function selectedReasonCodes() {
+        return Array.from(document.querySelectorAll('#reasonCodes input:checked')).map(input => input.value);
+    }
+    function updateReasonPrimary() {
+        const codes = selectedReasonCodes();
+        document.querySelectorAll('#reasonCodes label').forEach(label => label.classList.toggle('primary', label.firstChild.value === codes[0]));
+        document.getElementById('reasonPrimary').textContent = codes.length
+            ? `Primary code, counted in PRISMA (the first in the protocol's order): ${codes[0]}` + (codes.length > 1 ? `. Also applies: ${codes.slice(1).join(', ')}.` : '.')
+            : 'Tick every exclusion criterion that applies.';
+    }
+    window.addEventListener('DOMContentLoaded', loadProtocolExclusions);
     window.addEventListener('DOMContentLoaded', async function() {
         const params = new URLSearchParams(window.location.search);
         const runId  = params.get('runId') || null;
@@ -507,15 +560,20 @@
             if (run.error) throw new Error(run.error);
             const dualUrl = '/dual-screening?stage=title-abstract&runId=' + encodeURIComponent(runId) +
                 (searchId ? '&searchId=' + encodeURIComponent(searchId) : '');
+            const agentUrl = '/agent-screening?runId=' + encodeURIComponent(runId) +
+                (searchId ? '&searchId=' + encodeURIComponent(searchId) : '');
             if (run.dualScreening && run.dualScreening['title-abstract']) {
-                location.replace(dualUrl);
+                location.replace(run.dualScreening['title-abstract'].agents ? agentUrl : dualUrl);
                 return;
             }
             document.getElementById('dualScreeningLink').href = dualUrl;
             document.getElementById('dualScreeningLink').style.display = '';
+            document.getElementById('agentScreeningLink').href = agentUrl;
+            document.getElementById('agentScreeningLink').style.display = '';
             _runId   = runId;
             _searchId = searchId;
-            _runMeta = { query: run.query || '', timestamp: run.timestamp || '', databases: run.databases || [] };
+            _runMeta = { query: run.query || '', timestamp: run.timestamp || '', databases: run.databases || [],
+                         filters: (run.filters && typeof run.filters === 'object') ? run.filters : null };
             _papers    = run.docs || [];
             _decisions = run.screeningDecisions || {};
 
@@ -551,6 +609,7 @@
         _searchId = null;
         document.getElementById('fullTextLink').style.display = 'none';
         document.getElementById('dualScreeningLink').style.display = 'none';
+        document.getElementById('agentScreeningLink').style.display = 'none';
         document.getElementById('runPicker').style.display = 'none';
         let raw;
         try { raw = localStorage.getItem(RESULTS_KEY); } catch(e) { raw = null; }
@@ -591,8 +650,9 @@
     // A 4xx/5xx response resolves fetch() normally, so resp.ok must be
     // checked — otherwise failed saves are silently acknowledged and the
     // researcher's screening work is lost on reload.
-    async function _serverSaveDecision(pId, decision, reason, ai) {
+    async function _serverSaveDecision(pId, decision, reason, ai, codes) {
         const body = {paperId: pId, decision: decision, reason: reason};
+        if (decision === 'exclude' && codes && codes.length) { body.codes = codes; body.criterion = codes[0]; }
         Object.assign(body, _aiProvenance(pId, ai));
         const resp = await fetch(screeningBase() + '/screening/decision', {
             method: 'POST',
@@ -676,16 +736,19 @@
             : '<span class="pc-abstract-placeholder">Abstract not available.</span>';
 
         // Decision button states
-        document.getElementById('btnInclude').classList.toggle('active', dec && dec.decision === 'include');
-        document.getElementById('btnUnsure').classList.toggle('active',  dec && dec.decision === 'unsure');
-        document.getElementById('btnExclude').classList.toggle('active', dec && dec.decision === 'exclude');
+        // A boolean, always: toggle() with an undefined second argument flips the class instead of setting it.
+        document.getElementById('btnInclude').classList.toggle('active', !!(dec && dec.decision === 'include'));
+        document.getElementById('btnUnsure').classList.toggle('active',  !!(dec && dec.decision === 'unsure'));
+        document.getElementById('btnExclude').classList.toggle('active', !!(dec && dec.decision === 'exclude'));
 
         // Reset reason row
         _pendingDecision = null;
         document.getElementById('reasonRow').classList.remove('visible');
         document.getElementById('reasonPreset').value = '';
-        document.getElementById('reasonCustom').style.display = 'none';
+        document.getElementById('reasonCustom').style.display = _protocolExclusions.length ? 'block' : 'none';
         document.getElementById('reasonCustom').value = '';
+        document.querySelectorAll('#reasonCodes input').forEach(input => { input.checked = false; });
+        if (_protocolExclusions.length) updateReasonPrimary();
 
         // Navigation state
         document.getElementById('positionLabel').textContent = `${_current + 1} / ${_papers.length}`;
@@ -716,17 +779,23 @@
     })();
 
     function _aiContext() {
-        let query = (_runMeta && _runMeta.query) || '';
-        const filters = {};
+        let state = {};
         try {
-            const state = JSON.parse(localStorage.getItem('searchFormState') || '{}');
-            if (!query) query = state.keywords || '';
-            const split = v => String(v || '').split(',').map(t => t.trim()).filter(Boolean);
-            filters.includeTerms = split(state.includeTerms);
-            filters.excludeTerms = split(state.excludeTerms);
-            if (state.yearFrom) filters.yearFrom = state.yearFrom;
-            if (state.yearTo) filters.yearTo = state.yearTo;
+            state = JSON.parse(localStorage.getItem('searchFormState') || '{}') || {};
         } catch (e) { /* context is best-effort */ }
+        const query = (_runMeta && _runMeta.query) || state.keywords || '';
+        // Criteria saved with the run being screened. The search form's last
+        // state may belong to a different search, so it is only a fallback
+        // for runs that carry no filters.
+        const src = (_runMeta && _runMeta.filters) || state;
+        const split = v => (Array.isArray(v) ? v : String(v || '').split(','))
+            .map(t => String(t).trim()).filter(Boolean);
+        const filters = {
+            includeTerms: split(src.includeTerms),
+            excludeTerms: split(src.excludeTerms),
+        };
+        if (src.yearFrom) filters.yearFrom = src.yearFrom;
+        if (src.yearTo) filters.yearTo = src.yearTo;
         return { query, filters };
     }
 
@@ -903,7 +972,7 @@
         if (decision === 'exclude') {
             // Show reason panel
             document.getElementById('reasonRow').classList.add('visible');
-            document.getElementById('reasonPreset').focus();
+            (_protocolExclusions.length ? document.querySelector('#reasonCodes input') : document.getElementById('reasonPreset')).focus();
         } else {
             // Include / Unsure — no reason needed, commit immediately
             document.getElementById('reasonRow').classList.remove('visible');
@@ -927,7 +996,20 @@
         if (!_pendingDecision) return;
         const preset = document.getElementById('reasonPreset').value;
         const custom = document.getElementById('reasonCustom').value.trim();
-        const reason = preset === 'custom' ? custom : (preset || '');
+        let reason = preset === 'custom' ? custom : (preset || '');
+        _pendingCodes = [];
+        if (_protocolExclusions.length) {
+            const codes = selectedReasonCodes();
+            if (!codes.length && !custom) {
+                showToast('Tick at least one exclusion criterion, or write a reason in the note.', 'warning');
+                return;
+            }
+            _pendingCodes = codes;
+            if (codes.length) {
+                const c = _protocolExclusions.find(x => x.code === codes[0]);
+                reason = `${codes[0]}${codes.length > 1 ? ` (also ${codes.slice(1).join(', ')})` : ''}: ${custom || (c ? c.short : '')}`.trim();
+            } else reason = custom;
+        }
         commitDecision(_pendingDecision, reason);
     }
 
@@ -935,14 +1017,18 @@
         if (_decisionSaving) return;
         const doc = _papers[_current];
         const id  = paperId(doc);
+        // The criteria ticked for this exclusion only; an AI-suggested decision carries none.
+        const codes = decision === 'exclude' && !ai ? _pendingCodes : [];
+        _pendingCodes = [];
         const entry = { decision, reason, ts: new Date().toISOString() };
+        if (codes.length) { entry.codes = codes; entry.criterion = codes[0]; }
         Object.assign(entry, _aiProvenance(id, ai));
         if (_runId) {
             _decisionSaving = true;
             ['btnInclude', 'btnUnsure', 'btnExclude'].forEach(id => { document.getElementById(id).disabled = true; });
             document.getElementById('reasonRow').querySelectorAll('select, input, button').forEach(el => { el.disabled = true; });
             try {
-                await _serverSaveDecision(id, decision, reason, ai);
+                await _serverSaveDecision(id, decision, reason, ai, codes);
             } catch (e) {
                 showToast('Decision was not saved: ' + e.message, 'error');
                 return;

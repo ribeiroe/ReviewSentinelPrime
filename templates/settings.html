@@ -655,26 +655,31 @@
                             <tr><td style="padding:4px;"><strong>Best for</strong></td><td style="padding:4px;">Unpublished / sensitive reviews</td><td style="padding:4px;">Large public-literature reviews, weak hardware</td></tr>
                         </tbody>
                     </table>
-                    <p style="margin:0.75rem 0 0.25rem;"><strong>Recommended local models</strong> (pick by your computer's memory):</p>
+                    <p style="margin:0.75rem 0 0.25rem;"><strong>Recommended local models</strong> (pick by your computer's memory; Ollama names in brackets):</p>
                     <ul style="margin:0;">
-                        <li><strong>No graphics card / 8 GB graphics memory:</strong> Qwen 2.5 7B or Llama 3.1 8B</li>
-                        <li><strong>12–16 GB graphics memory (or 32 GB Mac):</strong> Gemma 3 12B, Qwen 2.5 14B, Phi-4 14B</li>
-                        <li><strong>24 GB+ graphics memory (or 48 GB+ Mac):</strong> Gemma 3 27B, Qwen 2.5 32B, Mistral Small 24B</li>
+                        <li><strong>No graphics card / 8 GB graphics memory (or 16 GB Mac):</strong> Qwen 3.5 9B (<code>qwen3.5:9b</code>) or Gemma 4 12B (<code>gemma4:12b</code>)</li>
+                        <li><strong>12–16 GB graphics memory (or 32 GB Mac):</strong> Gemma 4 12B (<code>gemma4:12b</code>), gpt-oss 20B (<code>gpt-oss:20b</code>)</li>
+                        <li><strong>24 GB+ graphics memory (or 48 GB+ Mac):</strong> Gemma 4 31B (<code>gemma4:31b</code>), Qwen 3.8 27B (<code>qwen3.8:27b</code>), Gemma 4 26B, a faster mixture-of-experts model (<code>gemma4:26b</code>)</li>
+                        <li><strong>80 GB graphics memory (or 96 GB+ Mac):</strong> gpt-oss 120B (<code>gpt-oss:120b</code>)</li>
                     </ul>
+                    <p style="margin:0.5rem 0 0;">On a Mac with Apple silicon, the <code>-mlx</code> versions (e.g. <code>gemma4:31b-mlx</code>, <code>qwen3.8:27b-mlx</code>) are usually faster. For <strong>AI agent screening</strong>, give each agent a different model family, so their mistakes are less alike. Recommended: screener Gemma 4 31B and inclusion advocate Qwen 3.8 27B, without a verifier (in a pilot, a gpt-oss 20B verifier doubled the papers left to the adjudicator and recovered no relevant one; see the <a href="/manual#ai-agents-recommended">Manual</a>).</p>
                     <p style="margin:0.75rem 0 0.25rem;"><strong>Recommended online models</strong> — the small, fast tiers are accurate enough and much cheaper:</p>
                     <ul style="margin:0;">
-                        <li>OpenAI “mini” models · Google Gemini “Flash” · Anthropic Claude “Haiku” · Groq Llama 70B</li>
+                        <li>OpenAI “mini” models · Google Gemini “Flash” · Anthropic Claude “Haiku” · the fast open models on Groq</li>
                     </ul>
-                    <p style="margin:0.75rem 0 0;"><strong>Avoid:</strong> “thinking”/reasoning models (e.g. DeepSeek-R1, QwQ, o-series) — slow, costly, and they often break the answer format — and tiny models (3B or less). In the model list, ★ marks recommended models and ⚠ marks ones to avoid.</p>
+                    <p style="margin:0.75rem 0 0;"><strong>Reasoning (“thinking”) models:</strong> on Ollama, RSP switches thinking off for screening, so Gemma 4, Qwen 3.x and gpt-oss answer quickly (the agents' verifier turns it on on purpose). Online, prefer the fast tiers over reasoning tiers (e.g. o-series, DeepSeek-R1), which are slower and costlier. <strong>Avoid</strong> tiny models (3B or less, e.g. <code>gemma4:e2b</code>) and image, audio or embedding models. In the model list, ★ marks recommended models and ⚠ marks ones to avoid.</p>
                     <p style="margin:0.5rem 0 0;"><strong>Tip:</strong> before relying on a model, screen ~50 papers yourself and compare how often the AI agrees with you. You always make the final decision.</p>
                 </div>
             </details>
             <div id="aiPullRow" class="desc" style="display:none;margin:0.5rem 0;">
                 <strong>Download a recommended model into Ollama:</strong>
                 <select id="aiPullModel" style="margin:0 0.5rem;">
-                    <option value="qwen2.5:7b">Qwen 2.5 7B (~5 GB, any computer)</option>
-                    <option value="gemma3:12b">Gemma 3 12B (~8 GB, 12–16 GB GPU)</option>
-                    <option value="gemma3:27b">Gemma 3 27B (~17 GB, 24 GB+ GPU)</option>
+                    <option value="qwen3.5:9b">Qwen 3.5 9B (~7 GB, any computer)</option>
+                    <option value="gemma4:12b">Gemma 4 12B (~8 GB, 12–16 GB GPU or 32 GB Mac)</option>
+                    <option value="gpt-oss:20b">gpt-oss 20B (~14 GB, 16 GB GPU or 32 GB Mac)</option>
+                    <option value="qwen3.8:27b">Qwen 3.8 27B (~18 GB, 24 GB+ GPU or 48 GB Mac)</option>
+                    <option value="gemma4:31b">Gemma 4 31B (~20 GB, 24 GB+ GPU or 48 GB Mac)</option>
+                    <option value="gpt-oss:120b">gpt-oss 120B (~65 GB, 80 GB GPU or 96 GB+ Mac)</option>
                 </select>
                 <button type="button" class="btn btn-secondary" id="aiPullBtn" onclick="pullAiModel()">Download</button>
                 <span class="smtp-hint" id="aiPullHint"></span>
@@ -700,7 +705,7 @@
                 </div>
                 <div class="smtp-field" id="aiModelCustomField" style="display:none;">
                     <label class="smtp-label" for="aiModel">Model name</label>
-                    <input type="text" id="aiModel" placeholder="e.g. llama3.1">
+                    <input type="text" id="aiModel" placeholder="e.g. gemma4:12b">
                     <span class="smtp-hint">Type the exact model name</span>
                 </div>
             </div>
@@ -2204,7 +2209,7 @@
             ollama: { provider: 'ollama', endpoint: 'http://localhost:11434', local: true,
                 help: `<strong>Private: papers never leave your computers.</strong><ol style="margin:0.4rem 0 0 1.2rem;padding:0;">
                     <li>Install Ollama from <a href="https://ollama.com/download" target="_blank" rel="noopener">ollama.com/download</a> and open it.</li>
-                    <li>Download a model: open a terminal and run <code>ollama pull llama3.1</code> (or any model from <a href="https://ollama.com/library" target="_blank" rel="noopener">ollama.com/library</a>).</li>
+                    <li>Download a model: open a terminal and run <code>ollama pull gemma4:12b</code> (or any model from <a href="https://ollama.com/library" target="_blank" rel="noopener">ollama.com/library</a>).</li>
                     <li>Click <em>Refresh list</em> below and choose your model.</li></ol>
                     <p style="margin:0.4rem 0 0;"><strong>Ollama on another computer?</strong> On that computer set the environment variable <code>OLLAMA_HOST=0.0.0.0</code>, restart Ollama, allow port 11434 in its firewall, then replace <code>localhost</code> below with its IP address (e.g. <code>http://192.168.1.50:11434</code>).</p>` },
             lmstudio: { provider: 'openai', endpoint: 'http://localhost:1234/v1', local: true,
@@ -2281,9 +2286,9 @@
 
         function aiModelLabel(name) {
             const n = name.toLowerCase();
-            if (/(^|[^a-z0-9])(r1|qwq|o1|o3|o4)([^a-z0-9]|$)|thinking|reason|embed|whisper|tts|dall-e|image|audio|moderation/.test(n) || /[:\-_](0\.5|1|1\.5|2|3)b/.test(n))
+            if (/(^|[^a-z0-9])(r1|qwq|o1|o3|o4)([^a-z0-9]|$)|embed|whisper|tts|dall-e|image|audio|moderation/.test(n) || /[:\-_]e?(0\.5|1|1\.5|2|3)b/.test(n))
                 return '⚠ ' + name + ' (not recommended)';
-            if (/gemma|qwen2\.5|mistral-small|llama-?3\.[13]|phi-?4|mini|flash|haiku|70b/.test(n))
+            if (/gemma-?4|qwen-?3|gpt-oss|mistral-small|phi-?4|mini|flash|haiku/.test(n))
                 return '★ ' + name;
             return name;
         }

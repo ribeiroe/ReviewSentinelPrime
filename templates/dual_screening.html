@@ -2,64 +2,210 @@
 {% block title %}Review Sentinel Prime - Two-reviewer screening{% endblock %}
 {% block head_extra %}
 <style>
-    .dual-container { max-width: 1000px; margin: 0 auto; padding: 1.5rem; }
-    .dual-actions { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; }
-    .dual-form label { display: block; font-weight: 600; margin-top: .8rem; }
-    .dual-form input, .dual-form select, .dual-form textarea { width: 100%; }
+    .dual-container { width: 100%; max-width: 1100px; min-width: 0; margin: 0 auto; padding: 0 1.5rem; }
+    .dual-actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+    .dual-links { margin-bottom: 1rem; }
+    .dual-status {
+        padding: 1rem 1.25rem; margin-bottom: 1rem; border: 1px solid var(--c-border); border-radius: var(--r-lg);
+        background: var(--c-bg); color: var(--c-text-2); font-size: var(--text-sm); line-height: 1.5;
+    }
+    .dual-alert:empty { display: none; }
+    .dual-alert { margin-bottom: 1rem; overflow-wrap: anywhere; }
+    .dual-nav { margin-bottom: 1rem; }
+    .dual-position { color: var(--c-text-2); font-size: var(--text-sm); font-weight: 600; }
+    .dual-group { margin-left: auto; display: flex; align-items: center; gap: .5rem; }
+    .dual-group label { color: var(--c-text-2); font-size: var(--text-sm); font-weight: 600; white-space: nowrap; }
+    .dual-group select { width: auto !important; min-width: 12rem; padding-top: .38rem !important; padding-bottom: .38rem !important; }
+    .dual-card { padding: 1.25rem 1.5rem; margin-bottom: 1rem; }
+    .dual-paper-head { display: flex; gap: .75rem; align-items: flex-start; justify-content: space-between; }
+    .dual-paper-head h2 { color: var(--c-text); font-size: 1.1rem !important; font-weight: 700; line-height: 1.4; margin: 0; overflow-wrap: anywhere; }
+    .dual-metadata { color: var(--c-text-2); font-size: var(--text-sm); margin-top: .35rem; overflow-wrap: anywhere; }
+    .dual-abstract { font-size: .9rem; color: var(--c-text); line-height: 1.6; margin-top: .75rem; padding-top: .75rem; border-top: 1px solid var(--c-border); }
+    .dual-abstract:empty { display: none; }
+    .dual-report { font-size: var(--text-sm); margin-top: .6rem; }
+    .dual-report a { color: var(--c-primary); }
+    .dual-section-title { font-size: var(--text-base); font-weight: 700; color: var(--c-text); margin: 0 0 .75rem; }
+    .dual-hint { font-size: var(--text-sm); color: var(--c-text-2); margin: .75rem 0 .35rem; }
+    .dual-reviews { display: grid; gap: .5rem; }
+    .dual-review { display: grid; grid-template-columns: minmax(9rem, 14rem) 1fr; gap: .75rem; padding: .6rem .75rem; border: 1px solid var(--c-border); border-radius: var(--r-md); }
+    .dual-review-who { font-size: var(--text-sm); font-weight: 600; color: var(--c-text); overflow-wrap: anywhere; }
+    .dual-review-who .decision-indicator { margin-top: .35rem; }
+    .dual-review-conf { display: block; font-size: var(--text-xs); color: var(--c-text-3); font-weight: 500; margin-top: .25rem; }
+    .dual-review-reason { font-size: var(--text-sm); color: var(--c-text-2); line-height: 1.5; overflow-wrap: anywhere; }
+    .dual-review.adjudication { background: var(--c-primary-lt); border-color: #bfdbfe; }
+    .decision-indicator { display: inline-flex; align-items: center; gap: .3rem; font-size: var(--text-xs); font-weight: 700; padding: .2rem .6rem; border-radius: 999px; flex-shrink: 0; white-space: nowrap; }
+    .di-include { background: var(--c-success-bg); color: var(--c-success); border: 1px solid #a5d6a7; }
+    .di-exclude { background: var(--c-danger-bg); color: var(--c-danger); border: 1px solid #fca5a5; }
+    .di-unsure  { background: var(--c-warning-bg); color: var(--c-warning); border: 1px solid #fcd34d; }
+    .di-neutral { background: var(--c-bg); color: var(--c-text-2); border: 1px solid var(--c-border); }
+    .di-final   { background: var(--c-primary-lt); color: var(--c-primary); border: 1px solid #bfdbfe; }
+    .dual-table-wrap { overflow-x: auto; border: 1px solid var(--c-border); border-radius: var(--r-md); }
+    .dual-criteria { width: 100%; border-collapse: collapse; font-size: var(--text-sm); }
+    .dual-criteria th, .dual-criteria td { text-align: left; vertical-align: top; padding: .45rem .65rem; border-bottom: 1px solid var(--c-border); }
+    .dual-criteria thead th { background: var(--c-bg); color: var(--c-text-2); font-size: var(--text-xs); text-transform: uppercase; letter-spacing: .03em; }
+    .dual-criteria tbody tr:last-child th, .dual-criteria tbody tr:last-child td { border-bottom: none; }
+    .dual-criteria tbody th { color: var(--c-text); white-space: nowrap; }
+    .dual-criteria tr.disputed th, .dual-criteria tr.disputed td { background: var(--c-warning-bg); }
+    .dual-criteria tr.disputed th { box-shadow: inset 3px 0 0 var(--c-warning); }
+    .dual-criteria q { display: block; color: var(--c-text-2); font-style: italic; margin-top: .15rem; }
+    .dual-earlier { margin: .75rem 0 0; padding: .55rem .75rem; font-size: var(--text-sm); color: var(--c-text); background: var(--c-primary-lt); border-left: 3px solid var(--c-primary); border-radius: var(--r-sm); }
+    .dual-form label { display: block; color: var(--c-text-2); font-size: var(--text-sm); font-weight: 600; margin: 1rem 0 .35rem; }
+    .dual-form label:first-child, .dual-form > div:first-child > label:first-child { margin-top: 0; }
+    .dual-form #roleGroup[style*="none"] + label,
+    .dual-form #roleGroup[style*="none"] + #whoamiBox[style*="none"] + label { margin-top: 0; }
+    .dual-form select, .dual-form textarea, .dual-form input[type="text"] { width: 100%; }
+    .dual-check { display: flex !important; align-items: center; gap: .5rem; color: var(--c-text) !important; font-weight: 500 !important; cursor: pointer; }
+    .dual-check input { width: auto; margin: 0; }
+    .dual-rules { margin-top: .75rem; font-size: var(--text-sm); }
+    .dual-rules summary { cursor: pointer; color: var(--c-text-2); font-weight: 600; }
+    .dual-rules ol { margin: .5rem 0 0 1.2rem; padding: 0; color: var(--c-text); line-height: 1.5; }
+    .dual-rules li { margin-bottom: .25rem; }
+    .dual-vote-note { margin: .75rem 0 0; font-size: var(--text-xs); color: var(--c-text-3); }
+    .dual-form .decision-btns { display: flex; gap: .65rem; flex-wrap: wrap; }
+    .dual-form .decision-btns .btn { flex: 1; min-width: 120px; }
+    .btn-include { background: var(--c-success); border-color: var(--c-success); color: #fff; }
+    .btn-include:hover:not(:disabled) { background: #15803d; border-color: #15803d; }
+    .btn-include.active { background: #14532d; border-color: #14532d; box-shadow: 0 0 0 3px rgba(22,163,74,.3); }
+    .btn-exclude { background: var(--c-danger); border-color: var(--c-danger); color: #fff; }
+    .btn-exclude:hover:not(:disabled) { background: #b91c1c; border-color: #b91c1c; }
+    .btn-exclude.active { background: #7f1d1d; border-color: #7f1d1d; box-shadow: 0 0 0 3px rgba(220,38,38,.3); }
+    .btn-unsure { background: var(--c-warning); border-color: var(--c-warning); color: #fff; }
+    .btn-unsure:hover:not(:disabled) { background: #b45309; border-color: #b45309; }
+    .btn-unsure.active { background: #78350f; border-color: #78350f; box-shadow: 0 0 0 3px rgba(217,119,6,.3); }
+    .btn-not_retrieved.active { background: var(--c-text-2); border-color: var(--c-text-2); color: #fff; }
+    .dual-submit { margin-top: 1.1rem; }
+    #criterionGroup > label, #codesGroup > label { margin-top: 1rem; }
+    .code-boxes { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: .3rem .75rem; }
+    .dual-form .code-box { display: flex; align-items: center; gap: .45rem; margin: 0; padding: .3rem .55rem; border: 1px solid var(--c-border);
+        border-radius: var(--r-md); font-size: var(--text-sm); font-weight: 500; color: var(--c-text); cursor: pointer; min-width: 0; }
+    .dual-form .code-box input { width: auto; margin: 0; flex-shrink: 0; }
+    .dual-form .code-box span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .dual-form .code-box:has(input:checked) { border-color: #fca5a5; background: var(--c-danger-bg); }
+    .dual-form .code-box.primary { border-color: var(--c-danger); font-weight: 700; }
+    .dual-code-note { margin: .75rem 0 0; padding: .55rem .75rem; font-size: var(--text-sm); color: var(--c-text); background: var(--c-warning-bg); border-left: 3px solid var(--c-warning); border-radius: var(--r-sm); }
+    .dual-whoami { margin-bottom: .75rem; font-size: var(--text-sm); color: var(--c-text-2); }
+    .dual-whoami strong { color: var(--c-text); }
+    .dual-linkbtn { background: none; border: none; padding: 0; color: var(--c-primary); cursor: pointer; font-size: inherit; text-decoration: underline; }
+    .dual-keys { font-size: var(--text-xs); color: var(--c-text-3); }
+    .dual-keys kbd { font: inherit; border: 1px solid var(--c-border); border-radius: 4px; padding: 0 .3rem; background: var(--c-bg); }
+    .dual-preview { font-size: var(--text-xs); color: var(--c-text-3); margin: .35rem 0 0; overflow-wrap: anywhere; }
+    .dual-counter { color: var(--c-text-2); font-size: var(--text-sm); }
+    .dual-criteria tbody th[title] { cursor: help; text-decoration: underline dotted var(--c-text-3); text-underline-offset: 3px; }
+    .dual-req-legend { font-size: var(--text-xs); color: var(--c-text-3); margin: 1rem 0 0; }
+    #formError { margin: 1rem 0 0; }
+    @media (max-width: 640px) {
+        .dual-review { grid-template-columns: 1fr; gap: .35rem; }
+        .dual-group { margin-left: 0; width: 100%; }
+        .dual-group select { flex: 1; min-width: 0; }
+    }
 </style>
 {% endblock %}
 {% block content %}
 <div class="dual-container">
-    <h1 id="heading">Two-reviewer screening</h1>
-    <p>Two self-declared reviewer labels are recorded. This app does not verify identities or enforce blinding: reviewers can see each other's decisions. Researchers must arrange independent assessment themselves.</p>
-    <p>Editing either review invalidates any adjudication and may change the final decision.</p>
-    <div class="dual-actions">
-        <a id="stageLink" class="btn btn-neutral">Single-reviewer screening</a>
-        <a id="otherLink" class="btn btn-neutral">Other screening stage</a>
-        <a id="prismaLink" class="btn btn-neutral">PRISMA checklist</a>
-        <a href="/results" class="btn btn-neutral">Results</a>
+    <div class="page-heading">
+        <h1 id="heading">Two-reviewer screening</h1>
+        <p id="humanNote">Two self-declared reviewer labels are recorded. This app does not verify identities or enforce blinding: reviewers can see each other's decisions. Researchers must arrange independent assessment themselves. Editing either review invalidates any adjudication and may change the final decision.</p>
+        <p id="agentNote" style="display:none;">The reviews come from two AI agents that screened independently: the screener (A) and the inclusion advocate (B), who never sees A's answer. An agent's <em>Unsure</em> counts as include, so a conflict is a paper one agent excludes and the other includes or is unsure about (or one the verifier did not confirm). Decide each conflict as the adjudicator: use <em>Next needing action</em>, check the highlighted rows of the criteria table, where the agents (and the verifier, if used) differ, and save your decision. <em>Conflicts on</em> lets you decide the conflicts about one criterion in a row.</p>
     </div>
-    <p id="status" role="status">Loading run...</p>
-    <p id="error" role="alert"></p>
-    <section id="setup" class="card dual-form" style="display:none;">
-        <h2>Enable two reviewers for this stage</h2>
-        <p>Available only before this stage has decisions. Labels cannot be changed after enabling. Matching definite decisions become final; disagreements and unsure decisions require adjudication. This setting cannot be disabled.</p>
+    <div class="dual-actions dual-links">
+        <a id="agentsLink" class="btn btn-neutral btn-sm" style="display:none;">AI agents</a>
+        <a id="stageLink" class="btn btn-neutral btn-sm">Single-reviewer screening</a>
+        <a id="otherLink" class="btn btn-neutral btn-sm">Other screening stage</a>
+        <a id="prismaLink" class="btn btn-neutral btn-sm">PRISMA checklist</a>
+        <a href="/results" class="btn btn-neutral btn-sm">Results</a>
+    </div>
+    <p id="status" role="status" class="dual-status">Loading run...</p>
+    <p id="error" role="alert" class="field-error dual-alert"></p>
+    <section id="setup" class="card dual-card dual-form" style="display:none;">
+        <h2 class="dual-section-title">Enable two reviewers for this stage</h2>
+        <p class="dual-hint" style="margin-top:0;">Available only before this stage has decisions. Labels cannot be changed after enabling. Matching definite decisions become final; disagreements and unsure decisions require adjudication. This setting cannot be disabled.</p>
         <label for="reviewer1">First reviewer label</label>
-        <input id="reviewer1" maxlength="100">
+        <input id="reviewer1" type="text" maxlength="100">
         <label for="reviewer2">Second reviewer label</label>
-        <input id="reviewer2" maxlength="100">
-        <button id="enable" class="btn btn-primary" type="button">Enable two-reviewer screening</button>
+        <input id="reviewer2" type="text" maxlength="100">
+        <button id="enable" class="btn btn-primary btn-sm dual-submit" type="button">Enable two-reviewer screening</button>
     </section>
-    <section id="screen" class="card dual-form" style="display:none;">
-        <div class="dual-actions">
-            <button type="button" class="btn btn-neutral" id="prev">Previous</button>
-            <span id="position"></span>
-            <button type="button" class="btn btn-neutral" id="next">Next</button>
-            <button type="button" class="btn btn-neutral" id="nextAction">Next needing action</button>
-        </div>
-        <h2 id="title"></h2>
-        <p id="metadata"></p>
-        <p id="abstract"></p>
-        <p><a id="paperLink" target="_blank" rel="noopener noreferrer" style="display:none;">Open report</a></p>
-        <p id="state"></p>
-        <p id="reviews"></p>
-        <form id="form">
-            <label for="role">Act as</label>
-            <select id="role"></select>
-            <label for="decision">Decision</label>
-            <select id="decision"></select>
-            <label for="reason">Reason (required for exclusions, non-retrieval and adjudication)</label>
-            <textarea id="reason" rows="3" maxlength="5000"></textarea>
-            <div id="adjudicatorGroup" style="display:none;">
-                <label for="adjudicator">Adjudicator label</label>
-                <input id="adjudicator" maxlength="100">
+    <section id="screen" style="display:none;" aria-label="Two-reviewer screening">
+        <div class="dual-actions dual-nav">
+            <button type="button" class="btn btn-neutral btn-sm" id="prev">Previous</button>
+            <span id="position" class="dual-position"></span>
+            <button type="button" class="btn btn-neutral btn-sm" id="next">Next</button>
+            <button type="button" class="btn btn-neutral btn-sm" id="nextAction">Next needing action</button>
+            <span id="conflictCounter" class="dual-counter"></span>
+            <div id="groupBox" class="dual-group" style="display:none;">
+                <label for="group">Conflicts on</label>
+                <select id="group"></select>
             </div>
-            <p id="identityWarning" role="alert"></p>
-            <button id="save" class="btn btn-primary" type="submit">Save decision</button>
+        </div>
+        <article class="card dual-card">
+            <div class="dual-paper-head">
+                <h2 id="title"></h2>
+                <span id="state" class="decision-indicator di-neutral"></span>
+            </div>
+            <p id="metadata" class="dual-metadata"></p>
+            <p id="abstract" class="dual-abstract"></p>
+            <p class="dual-report"><a id="paperLink" target="_blank" rel="noopener noreferrer" style="display:none;">Open report</a></p>
+        </article>
+        <section class="card dual-card" aria-label="Reviews">
+            <h3 class="dual-section-title">Reviews</h3>
+            <div id="reviews" class="dual-reviews"></div>
+            <div id="criteriaBox" style="display:none;">
+                <p class="dual-hint">What each agent said per criterion, with the words it quoted. Highlighted rows are where they differ: usually the point you have to decide.</p>
+                <div class="dual-table-wrap">
+                    <table class="dual-criteria"><thead><tr id="criteriaHead"></tr></thead><tbody id="criteriaBody"></tbody></table>
+                </div>
+            </div>
+            <p id="earlier" class="dual-earlier" style="display:none;"></p>
+            <p id="codeNote" class="dual-code-note" style="display:none;"></p>
+            <p id="voteNote" class="dual-vote-note" style="display:none;">The verifier (C) has voted on this conflict. Its vote is shown after you decide, so it cannot influence you; RSP then compares it with your decision.</p>
+            <details id="rulesBox" class="dual-rules" style="display:none;">
+                <summary id="rulesSummary">Screening rules</summary>
+                <ol id="rulesList"></ol>
+            </details>
+        </section>
+        <form id="form" class="card dual-card dual-form">
+            <div id="roleGroup">
+                <label for="role">Act as</label>
+                <select id="role"></select>
+            </div>
+            <p id="whoamiBox" class="dual-whoami" style="display:none;">Deciding as <strong id="whoami"></strong> · <button type="button" class="dual-linkbtn" id="whoamiChange">change</button></p>
+            <label id="decisionLabel">Decision</label>
+            <div id="decisionBtns" class="decision-btns" role="group" aria-labelledby="decisionLabel"></div>
+            <select id="decision" hidden aria-hidden="true" tabindex="-1"></select>
+            <div id="criterionGroup" style="display:none;">
+                <label for="criterion" id="criterionLabel">Tag for the included study</label>
+                <select id="criterion"></select>
+                <p id="criterionText" class="dual-hint" style="margin-top:.35rem;"></p>
+            </div>
+            <div id="codesGroup" style="display:none;">
+                <label id="codesLabel">Exclusion criteria <span style="font-weight:400;">(tick every one that applies)</span></label>
+                <div id="codeBoxes" class="code-boxes" role="group" aria-labelledby="codesLabel"></div>
+                <p id="primaryNote" class="dual-hint" style="margin-top:.35rem;"></p>
+            </div>
+            <label for="reason" id="reasonLabel">Reason</label>
+            <textarea id="reason" rows="2" maxlength="5000"></textarea>
+            <p id="reasonPreview" class="dual-preview" style="display:none;"></p>
+            <div id="ruleGroup" style="display:none;">
+                <label class="dual-check" for="ruleAdd"><input type="checkbox" id="ruleAdd"> Also save this as a screening rule for the next screenings</label>
+                <textarea id="ruleText" rows="2" maxlength="1000" style="display:none;" aria-label="Rule text" placeholder="Write it as a general rule, e.g. An LLM that builds or checks an assurance case meets IC3, even when the system assured is AI (EC1 exception)."></textarea>
+            </div>
+            <div id="adjudicatorGroup" style="display:none;">
+                <label for="adjudicator">Your initials<span class="req" aria-hidden="true">*</span> <span style="font-weight:400;">(saved for the next decisions)</span></label>
+                <input id="adjudicator" type="text" maxlength="100" autocomplete="name" aria-required="true">
+            </div>
+            <p id="identityWarning" role="alert" class="field-error dual-alert" style="margin-top:1rem;"></p>
+            <p id="reqLegend" class="dual-req-legend"><span class="req" aria-hidden="true">*</span> Required. If something is missing, RSP does not save and tells you what, here.</p>
+            <p id="formError" role="alert" class="field-error dual-alert"></p>
+            <div class="dual-actions dual-submit">
+                <button id="save" class="btn btn-primary btn-sm" type="submit"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 2h9l3 3v9a1 1 0 01-1 1H3a1 1 0 01-1-1V3a1 1 0 011-1z"/><rect x="5" y="2" width="5" height="4" rx="0.5"/><rect x="4" y="9" width="8" height="5" rx="0.5"/></svg> <span id="saveLabel">Save and next</span></button>
+                <button id="saveOnly" class="btn btn-neutral btn-sm" type="button">Save</button>
+                <span id="keysHint" class="dual-keys"><kbd>I</kbd> include · <kbd>E</kbd> exclude<span id="keysUnsure"> · <kbd>U</kbd> unsure</span> · <kbd>Enter</kbd> save and next</span>
+            </div>
         </form>
     </section>
 </div>
 {% endblock %}
+
 {% block scripts %}
 <script>
     const params = new URLSearchParams(location.search);
@@ -75,7 +221,9 @@
     el('stageLink').href = (stage === 'full-text' ? '/full-text' : '/screening') + query;
     el('otherLink').href = (stage === 'full-text' ? '/screening' : '/full-text') + query;
     el('prismaLink').href = '/prisma' + query;
-    let data = null, current = 0, dirty = false, saving = false, currentRole = '0';
+    let data = null, current = 0, dirty = false, saving = false;
+    let currentRole = params.get('role') === 'adjudicate' ? 'adjudicate' : '0';
+    el('agentsLink').href = '/agent-screening' + query;
 
     function recordFor(row) {
         return data.stage.records[row.paperId] || {reviews: {}, adjudication: null};
@@ -87,24 +235,440 @@
         if (a.decision === b.decision && a.decision !== 'unsure') return 'Agreed: ' + a.decision;
         return 'Needs adjudication';
     }
+    // ── Agent stages: per-criterion comparison, conflict groups, suggested reasons ──
+    let groupFilter = '', autoReason = false, rules = '', moveOnSave = true;
+    let criteria = {inclusion: [], exclusion: [], tags: []};
+    async function loadCriteria() {
+        try { criteria = await fetch('/api/protocol/criteria').then(r => r.json()); } catch (e) { /* keep empty */ }
+        if (data && data.stage) render();
+    }
+    const criterionByCode = code => [...(criteria.exclusion || []), ...(criteria.inclusion || [])].find(c => c.code === code);
+    function pickerMode(decision) {
+        if (decision === 'exclude' && (criteria.exclusion || []).length) return 'exclusion';
+        if (decision === 'include' && (criteria.tags || []).length) return 'tag';
+        return '';
+    }
+    // ── Exclusion codes: every one that applies; the primary code (counted in PRISMA) is the first in the protocol's order ──
+    const escapeRe = text => String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const codesOf = decision => (decision && decision.codes && decision.codes.length) ? decision.codes : (decision && decision.criterion ? [decision.criterion] : []);
+    function selectedCodes() { return Array.from(el('codeBoxes').querySelectorAll('input:checked')).map(box => box.value); }
+    function primaryCode() { return selectedCodes()[0] || ''; }
+    function renderCodeBoxes(codes) {
+        el('codeBoxes').replaceChildren(...(criteria.exclusion || []).map(c => {
+            const label = document.createElement('label');
+            label.className = 'code-box'; label.title = c.text;
+            const box = document.createElement('input');
+            box.type = 'checkbox'; box.value = c.code; box.checked = codes.includes(c.code);
+            const text = document.createElement('span');
+            text.textContent = `${c.code} — ${c.short}`;
+            label.append(box, text);
+            return label;
+        }));
+    }
+    function updatePrimary() {
+        const codes = selectedCodes(), primary = codes[0], c = criterionByCode(primary);
+        el('codeBoxes').querySelectorAll('.code-box').forEach(label => label.classList.toggle('primary', label.firstChild.value === primary));
+        el('primaryNote').textContent = primary
+            ? `Primary code, counted in PRISMA (the first in the protocol's order): ${primary}${c ? ' — ' + c.text : ''}` + (codes.length > 1 ? ` Also applies: ${codes.slice(1).join(', ')}.` : '')
+            : 'No criterion ticked: write the reason below.';
+    }
+    function composeReason(typed) {
+        const decision = el('decision').value, note = typed !== undefined ? typed : el('reason').value.trim(), mode = pickerMode(decision);
+        const codes = mode === 'exclusion' ? selectedCodes() : [], pick = mode === 'tag' ? el('criterion').value : '';
+        if (codes.length) {
+            const [primary, ...others] = codes, c = criterionByCode(primary);
+            // A note that already starts with the codes ("EC6: ...", "EC6 (also EC13): ...") is not prefixed again.
+            const own = note.replace(new RegExp('^((' + codes.map(escapeRe).join('|') + ')(\\s*\\(also [^)]*\\))?\\s*[:.]\\s*)+', 'i'), '');
+            return `${primary}${others.length ? ` (also ${others.join(', ')})` : ''}: ${own || (c ? c.short : '')}`;
+        }
+        if (mode === 'tag' && pick) return `Include (${pick})` + (note ? `: ${note}` : '.');
+        if (decision === 'include' && !note && el('role').value === 'adjudicate') return 'Meets the inclusion criteria.';
+        return note;
+    }
+    function stripPrefix(reason, saved) {
+        // A saved reason is shown without the part the picker adds again.
+        let text = String(reason || '');
+        const codes = codesOf(saved);
+        if (codes.length) text = text.replace(new RegExp('^' + escapeRe(codes[0]) + '(\\s*\\(also [^)]*\\))?\\s*:\\s*'), '');
+        if (saved && saved.tag) text = text.replace(new RegExp('^Include \\(' + saved.tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\)[:.]\\s*'), '');
+        return text;
+    }
+    function suggestedCodes(record) {
+        // Every criterion an agent's exclusion rests on.
+        return criteriaRows(agentViews(record)).filter(r => r.key !== 'Inclusion' && r.cells.some(c => c && c.blocking)).map(r => r.key);
+    }
+    function suggestedNote(record, decision) {
+        const rows = criteriaRows(agentViews(record));
+        if (decision === 'exclude') {
+            const code = primaryCode();
+            const row = rows.find(r => r.key === code) || rows.find(r => r.key !== 'Inclusion' && r.cells.some(c => c && c.blocking));
+            const cell = row && row.cells.find(c => c && c.blocking && c.quote);
+            if (cell) return `"${cell.quote}"`;
+            const inc = rows[0].cells.find(c => c && c.label === 'not met' && c.quote);
+            return inc ? `inclusion criteria not met: "${inc.quote}"` : '';
+        }
+        if (decision === 'include') {
+            const saved = rows.filter(r => r.key !== 'Inclusion' && r.cells.some(c => c && /exception applies/.test(c.label))).map(r => r.key);
+            return saved.length ? `the exception in ${saved.join(', ')} applies` : '';
+        }
+        return '';
+    }
+    function updatePicker(savedPick) {
+        // savedPick: the codes to tick (exclusion) or the tag to select (inclusion); undefined keeps the current choice.
+        const decision = el('decision').value, mode = pickerMode(decision), sel = el('criterion');
+        el('criterionGroup').style.display = mode === 'tag' ? '' : 'none';
+        el('codesGroup').style.display = mode === 'exclusion' ? '' : 'none';
+        if (mode === 'exclusion')
+            renderCodeBoxes(savedPick === undefined ? selectedCodes() : Array.isArray(savedPick) ? savedPick : (savedPick ? [savedPick] : []));
+        if (mode !== 'tag') { sel.replaceChildren(); updatePreview(); return; }
+        const keep = savedPick !== undefined ? savedPick : sel.value;
+        const items = criteria.tags;
+        sel.replaceChildren(new Option('No tag', ''),
+            ...items.map(c => { const o = new Option(`${c.code} — ${c.short}`, c.code); o.title = c.text; return o; }));
+        sel.value = items.some(c => c.code === keep) ? keep : '';
+        updatePreview();
+    }
+    function updatePreview() {
+        const mode = pickerMode(el('decision').value), pick = mode === 'tag' ? el('criterion').value : '';
+        if (mode === 'exclusion') updatePrimary();
+        const c = mode === 'tag' ? (criteria.tags || []).find(x => x.code === pick) : null;
+        el('criterionText').textContent = c ? c.text : '';
+        el('criterionText').style.display = c ? '' : 'none';
+        const text = composeReason();
+        // Show what will be saved whenever RSP adds to what you typed (criterion, tag or default text).
+        const show = !!text && text !== el('reason').value.trim();
+        el('reasonPreview').textContent = show ? 'Saved as: ' + text : '';
+        el('reasonPreview').style.display = show ? '' : 'none';
+        updateRequired();
+    }
+    function reasonRequired() {
+        // You must type a reason only when RSP cannot write one from the criterion, the tag or the decision.
+        const role = el('role').value, choice = el('decision').value;
+        return (role === 'adjudicate' || choice === 'exclude' || choice === 'not_retrieved') && !composeReason('');
+    }
+    function setLabel(node, text, required) {
+        node.textContent = text;
+        if (!required) return;
+        const mark = document.createElement('span');
+        mark.className = 'req'; mark.setAttribute('aria-hidden', 'true'); mark.textContent = '*';
+        node.append(mark);
+    }
+    function updateRequired() {
+        const choice = el('decision').value, mode = pickerMode(choice), required = reasonRequired();
+        setLabel(el('reasonLabel'), required
+            ? (mode === 'exclusion' ? 'Reason: no criterion is ticked, so name it'
+                : choice === 'not_retrieved' ? 'Reason: why the report could not be retrieved'
+                : el('role').value === 'adjudicate' ? 'Reason: why you decided this' : 'Reason')
+            : (mode ? 'Why, in one sentence (optional)' : 'Reason (optional)'), required);
+        el('reason').setAttribute('aria-required', required ? 'true' : 'false');
+        el('reqLegend').style.display = required || el('adjudicatorGroup').style.display !== 'none' ? '' : 'none';
+        if (missingShown) showMissing(collectMissing(), false);
+    }
+    function collectMissing() {
+        const missing = [];
+        if (el('role').value === 'adjudicate' && !el('adjudicator').value.trim()) missing.push(['adjudicator', 'your initials']);
+        if (reasonRequired() && !composeReason()) missing.push(['reason', pickerMode(el('decision').value) === 'exclusion'
+            ? 'the reason (no criterion is ticked, so name it)' : 'the reason']);
+        if (el('ruleAdd').checked && !el('ruleText').value.trim())
+            missing.push(['ruleText', 'the rule text (or untick “Also save this as a screening rule”)']);
+        return missing;
+    }
+    let missingShown = false;
+    function showMissing(missing, focus) {
+        // One message next to the Save button names every missing field; each one gets a red border.
+        ['adjudicator', 'reason', 'ruleText'].forEach(id => {
+            if (missing.some(m => m[0] === id)) el(id).setAttribute('aria-invalid', 'true');
+            else el(id).removeAttribute('aria-invalid');
+        });
+        missingShown = missing.length > 0;
+        const names = missing.map(m => m[1]);
+        el('formError').textContent = names.length ? 'Not saved. Missing: ' +
+            (names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names[0]) + '.' : '';
+        if (focus && missing.length) {
+            el(missing[0][0]).focus();
+            el('formError').scrollIntoView({block: 'nearest'});
+        }
+    }
+    function renderWhoami() {
+        const adjudicating = el('role').value === 'adjudicate';
+        const known = adjudicating && !!lastAdjudicator && !el('adjudicatorGroup').dataset.editing;
+        el('whoamiBox').style.display = known ? '' : 'none';
+        el('whoami').textContent = lastAdjudicator;
+        el('adjudicatorGroup').style.display = adjudicating && !known ? '' : 'none';
+        updateRequired();
+    }
+    function needsActionRow(row) {
+        if (row.ambiguous) return false;
+        const record = recordFor(row);
+        return currentRole === 'adjudicate'
+            ? stateFor(record) === 'Needs adjudication' && (!groupFilter || disputeFor(record) === groupFilter)
+            : !record.reviews[currentRole];
+    }
+    function renderCounter() {
+        if (!data || !data.stage || currentRole !== 'adjudicate') { el('conflictCounter').textContent = ''; return; }
+        const open = data.candidates.map((row, i) => needsActionRow(row) ? i : -1).filter(i => i >= 0);
+        const where = open.indexOf(current);
+        el('conflictCounter').textContent = !open.length ? 'No conflicts left' + (groupFilter ? ' in this group' : '') :
+            where >= 0 ? `Conflict ${where + 1} of ${open.length}` : `${open.length} conflict${open.length === 1 ? '' : 's'} left`;
+    }
+    function goToNextNeedingAction() {
+        let next = data.candidates.findIndex((row, i) => i > current && needsActionRow(row));
+        if (next < 0) next = data.candidates.findIndex(needsActionRow);
+        if (next < 0) return false;
+        current = next; render(); return true;
+    }
+    async function loadRules() {
+        try {
+            const protocol = await fetch('/api/protocol').then(r => r.json());
+            rules = String(protocol.screeningRulings || '');
+        } catch (e) { rules = ''; }
+        renderRules();
+    }
+    function renderRules() {
+        const lines = rules.split('\n').map(l => l.trim()).filter(Boolean);
+        el('rulesBox').style.display = agentStage() && lines.length ? '' : 'none';
+        el('rulesSummary').textContent = `Screening rules in the protocol (${lines.length})`;
+        el('rulesList').replaceChildren(...lines.map(l => { const li = document.createElement('li'); li.textContent = l.replace(/^R\d+:\s*/, ''); li.value = Number((/^R(\d+):/.exec(l) || [])[1]) || undefined; return li; }));
+    }
+    // The adjudicator label is the same person conflict after conflict: remember it.
+    let lastAdjudicator = '';
+    try { lastAdjudicator = localStorage.getItem('rspAdjudicatorLabel') || ''; } catch (e) { /* storage unavailable */ }
+    const agentStage = () => !!(data && data.stage && data.stage.agents) && stage === 'title-abstract';
+    function agentViews(record) {
+        const views = [];
+        ['0', '1'].forEach((i, k) => {
+            const r = record.reviews[i];
+            if (r) views.push({name: AGENT_NAMES['AB'[k]], criteria: r.criteria, decision: r.decision, initial: r.initialDecision || r.decision});
+        });
+        const check = (record.reviews['0'] || {}).check;
+        if (check && check.by) views.push({name: AGENT_NAMES[check.by] || 'Agent ' + check.by, criteria: check.criteria,
+            decision: check.decision || check.verdict, initial: check.decision || check.verdict});
+        return views;
+    }
+    const blocking = e => e.status === 'met' && (e.exception === 'none' || e.exception === 'does_not_apply');
+    function criteriaRows(views) {
+        const codes = [];
+        views.forEach(v => ((v.criteria || {}).exclusions || []).forEach(e => { if (!codes.includes(e.criterion)) codes.push(e.criterion); }));
+        const rows = [{key: 'Inclusion', cells: views.map(v => {
+            const inc = (v.criteria || {}).inclusion;
+            return inc ? {label: String(inc.status).replace('_', ' '), quote: inc.evidence} : null;
+        })}];
+        codes.forEach(code => rows.push({key: code, cells: views.map(v => {
+            if (!v.criteria) return null;
+            const e = (v.criteria.exclusions || []).find(x => x.criterion === code);
+            if (!e) return {label: 'not cited'};
+            const exc = e.exception && e.exception !== 'none' ? ', exception ' + e.exception.replace(/_/g, ' ') : '';
+            return {label: e.status + exc, quote: e.evidence, blocking: blocking(e)};
+        })}));
+        rows.forEach(r => { r.disputed = new Set(r.cells.filter(Boolean).map(c => c.label)).size > 1; });
+        return rows;
+    }
+    function disputeFor(record) {
+        const views = agentViews(record);
+        if (!views.some(v => v.criteria)) return 'Other';
+        const rows = criteriaRows(views);
+        const ec = rows.find(r => r.key !== 'Inclusion' && r.disputed);
+        if (ec) return ec.key;
+        if (rows[0].disputed) return 'Inclusion criteria';
+        return views.slice(0, 2).every(v => v.decision === 'unsure') ? 'Both unsure' : 'Other';
+    }
+    function suggestedReason(record, decision) {
+        const rows = criteriaRows(agentViews(record));
+        if (decision === 'exclude') {
+            const ranked = rows.filter(r => r.key !== 'Inclusion').sort((a, b) => Number(b.disputed) - Number(a.disputed));
+            for (const r of ranked) {
+                const c = r.cells.find(c => c && c.blocking);
+                if (c) return `${r.key}: "${c.quote || ''}"`;
+            }
+            const inc = rows[0].cells.find(c => c && c.label === 'not met');
+            return inc ? `Inclusion criteria not met: "${inc.quote || ''}"` : '';
+        }
+        if (decision === 'include') {
+            const saved = rows.filter(r => r.key !== 'Inclusion' && r.cells.some(c => c && /exception applies/.test(c.label))).map(r => r.key);
+            return 'Meets the inclusion criteria' + (saved.length ? ` (the exception in ${saved.join(', ')} applies)` : '') + '.';
+        }
+        return decision === 'unsure' ? 'Cannot be decided from the title and abstract; check the full text.' : '';
+    }
+    function earlierFor(row) { return ((data && data.earlierLabels) || {})[row.paperId] || []; }
+    function renderCriteria(record) {
+        const box = el('criteriaBox');
+        const views = agentStage() ? agentViews(record) : [];
+        if (!views.some(v => v.criteria)) { box.style.display = 'none'; return; }
+        const cell = (tag, text) => { const node = document.createElement(tag); node.textContent = text; return node; };
+        el('criteriaHead').replaceChildren(...['Criterion', ...views.map(v => v.name)].map(t => cell('th', t)));
+        const decisionRow = {key: 'Decision', disputed: new Set(views.map(v => v.initial)).size > 1,
+            cells: views.map(v => ({label: v.initial === v.decision ? v.decision : `${v.initial} → ${v.decision}`}))};
+        el('criteriaBody').replaceChildren(...[decisionRow, ...criteriaRows(views)].map(r => {
+            const tr = document.createElement('tr');
+            if (r.disputed) tr.className = 'disputed';
+            const th = cell('th', r.key);
+            const known = criterionByCode(r.key);
+            if (known) th.title = `${known.code}: ${known.text}`;
+            tr.appendChild(th);
+            r.cells.forEach(c => {
+                const td = document.createElement('td');
+                if (!c) td.textContent = '—';
+                else {
+                    td.appendChild(cell('div', c.label));
+                    if (c.quote) td.appendChild(cell('q', c.quote));
+                }
+                tr.appendChild(td);
+            });
+            return tr;
+        }));
+        box.style.display = '';
+    }
+    function renderGroups() {
+        const box = el('groupBox');
+        if (!agentStage()) { box.style.display = 'none'; return; }
+        const counts = {};
+        data.candidates.forEach(row => {
+            const record = recordFor(row);
+            if (!row.ambiguous && stateFor(record) === 'Needs adjudication') {
+                const key = disputeFor(record);
+                counts[key] = (counts[key] || 0) + 1;
+            }
+        });
+        const total = Object.values(counts).reduce((a, b) => a + b, 0);
+        if (groupFilter && !counts[groupFilter]) groupFilter = '';
+        el('group').replaceChildren(new Option(`all (${total})`, ''),
+            ...Object.keys(counts).sort().map(k => new Option(`${k} (${counts[k]})`, k)));
+        el('group').value = groupFilter;
+        box.style.display = total ? '' : 'none';
+    }
+    // Names shown on screen; the records, exports and prompts keep the letters A, B and C.
+    const AGENT_NAMES = {A: 'Screener (A)', B: 'Inclusion advocate (B)', C: 'Verifier (C)'};
+    const agentLabel = r => String(r || '').replace(/^Agent ([ABC]) \((.*)\)$/, (m, k, model) => `${AGENT_NAMES[k]}: ${model}`);
+    const DECISION_LABELS = {include: 'Include', exclude: 'Exclude', unsure: 'Unsure', not_retrieved: 'Not retrieved'};
+    // Same icons as the Include / Unsure / Exclude buttons of single-reviewer screening.
+    const DECISION_ICONS = {
+        include: '<circle cx="8" cy="8" r="6.5"/><polyline points="5,8.5 7,10.5 11,6.5"/>',
+        unsure: '<circle cx="8" cy="8" r="6.5"/><path d="M6 6.2a2 2 0 013.8 1c0 1.5-2 1.5-2 3"/><circle cx="8" cy="12" r="0.5" fill="currentColor" stroke="none"/>',
+        exclude: '<circle cx="8" cy="8" r="6.5"/><line x1="5.5" y1="5.5" x2="10.5" y2="10.5"/><line x1="10.5" y1="5.5" x2="5.5" y2="10.5"/>',
+        not_retrieved: '<circle cx="8" cy="8" r="6.5"/><line x1="4.5" y1="8" x2="11.5" y2="8"/>',
+    };
+    function badge(text, cls) {
+        const node = document.createElement('span');
+        node.className = 'decision-indicator ' + cls;
+        node.textContent = text;
+        return node;
+    }
+    const decisionClass = d => ({include: 'di-include', exclude: 'di-exclude', unsure: 'di-unsure'}[d] || 'di-neutral');
+    function stateClass(state) {
+        if (state === 'Needs adjudication') return 'di-unsure';
+        const m = /^(Agreed|Adjudicated): (\w+)/.exec(state);
+        return m ? decisionClass(m[2]) : 'di-neutral';
+    }
+    function renderReviews(record) {
+        const rows = data.stage.reviewers.map((label, i) => {
+            const name = agentStage() ? agentLabel(label) : label;
+            const review = record.reviews[String(i)];
+            // Show the agent's own answer; what Agent C or the re-check changed is shown on its own row.
+            const own = review ? (review.initialDecision || review.decision) : null;
+            const initial = review && review.initialDecision ? /Initial reason: ([\s\S]*)$/.exec(review.reason || '') : null;
+            return {name, decision: own, reason: review ? (initial ? initial[1] : review.reason) : 'Pending.',
+                    confidence: review && review.confidence != null ? `confidence ${review.confidence}%` : ''};
+        });
+        // Agent C is not a third reviewer: it re-screened, blind, a paper A and B agreed on.
+        const check = (record.reviews['0'] || {}).check;
+        if (check && !check.by && !check.upheld && check.verdict !== 'exclusion_stands') rows.push({name: 'Re-check (same agents, reasoning on)',
+            decision: 'unsure', reason: 'The exclusion was not upheld, so it comes to you. ' + (check.reason || '')});
+        if (check && check.by) rows.push({name: `${AGENT_NAMES[check.by] || 'Agent ' + check.by}: ${check.model || ''}`,
+            decision: check.decision || (check.upheld ? record.reviews['0'].initialDecision : 'unsure'),
+            reason: (check.upheld ? 'Confirmed the agents\' decision. ' : 'Did not confirm the agents\' decision, so it comes to you. ') + (check.reason || '')});
+        const vote = (record.reviews['0'] || {}).shadowVote;
+        if (vote && record.adjudication && !record.adjudication.audit) rows.push({name: `${AGENT_NAMES[vote.by] || 'Agent ' + vote.by}: ${vote.model || ''} · vote, not used`,
+            decision: vote.decision, reason: vote.reason || ''});
+        el('voteNote').style.display = vote && !record.adjudication ? '' : 'none';
+        if (record.adjudication) rows.push({name: 'Adjudicator: ' + (record.adjudication.adjudicator || ''),
+            decision: record.adjudication.decision, reason: record.adjudication.reason, adjudication: true});
+        el('reviews').replaceChildren(...rows.map(r => {
+            const box = document.createElement('div');
+            box.className = 'dual-review' + (r.adjudication ? ' adjudication' : '');
+            const who = document.createElement('div');
+            who.className = 'dual-review-who';
+            who.append(document.createTextNode(r.name), document.createElement('br'),
+                badge(r.decision ? (DECISION_LABELS[r.decision] || r.decision) : 'Pending', r.decision ? decisionClass(r.decision) : 'di-neutral'));
+            if (r.confidence) { const c = document.createElement('span'); c.className = 'dual-review-conf'; c.textContent = r.confidence; who.appendChild(c); }
+            const reason = document.createElement('div');
+            reason.className = 'dual-review-reason';
+            reason.textContent = r.reason || '';
+            box.append(who, reason);
+            return box;
+        }));
+    }
+    function renderDecisionButtons() {
+        el('decisionBtns').replaceChildren(...Array.from(el('decision').options).map(o => {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'btn btn-' + o.value + (o.value === 'not_retrieved' ? ' btn-neutral' : '');
+            b.dataset.value = o.value;
+            b.innerHTML = '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">' +
+                (DECISION_ICONS[o.value] || '') + '</svg>';
+            b.append(' ' + (DECISION_LABELS[o.value] || o.textContent));
+            b.onclick = () => {
+                if (el('decision').disabled || el('decision').value === o.value) return;
+                el('decision').value = o.value;
+                dirty = true;
+                el('decision').dispatchEvent(new Event('change'));
+                syncDecisionButtons();
+            };
+            return b;
+        }));
+    }
+    function syncDecisionButtons() {
+        el('decisionBtns').querySelectorAll('button').forEach(b => {
+            const on = b.dataset.value === el('decision').value;
+            b.classList.toggle('active', on);
+            // An adjudication must settle the paper: RSP does not accept "unsure" as a final decision.
+            b.style.display = el('role').value === 'adjudicate' && b.dataset.value === 'unsure' ? 'none' : '';
+            b.setAttribute('aria-pressed', on ? 'true' : 'false');
+            b.disabled = el('decision').disabled;
+        });
+    }
     function setForm() {
         const row = data.candidates[current], record = recordFor(row), role = el('role').value;
+        showMissing([], false);
         el('role').disabled = saving;
         const adjudicating = role === 'adjudicate';
         const saved = adjudicating ? record.adjudication : record.reviews[role];
         el('decision').value = saved ? saved.decision : 'include';
-        el('reason').value = saved ? saved.reason : '';
-        el('adjudicator').value = adjudicating && saved ? saved.adjudicator : '';
-        el('adjudicatorGroup').style.display = adjudicating ? '' : 'none';
+        el('reason').value = saved ? stripPrefix(saved.reason, saved) : '';
+        updatePicker(saved ? (saved.decision === 'exclude' ? codesOf(saved) : (saved.tag || '')) : '');
+        autoReason = false;
+        if (adjudicating && !saved && agentStage() && stateFor(record) === 'Needs adjudication') {
+            // Start from your own earlier blind label, if any, the criterion the agents cited and their quote.
+            const earlier = earlierFor(row);
+            const last = earlier.length ? earlier[earlier.length - 1].decision : '';
+            if (last) el('decision').value = last === 'unsure' ? 'include' : last;  // unsure goes on to full text
+            updatePicker(el('decision').value === 'exclude' ? suggestedCodes(record) : '');
+            el('reason').value = pickerMode(el('decision').value) ? suggestedNote(record, el('decision').value)
+                : suggestedReason(record, el('decision').value);
+            autoReason = true;
+            updatePreview();
+        }
+        el('adjudicator').value = adjudicating ? (saved ? saved.adjudicator : lastAdjudicator) : '';
+        delete el('adjudicatorGroup').dataset.editing;
+        renderWhoami();
+        el('keysUnsure').style.display = adjudicating ? 'none' : '';
         const needsAdjudication = stateFor(record) === 'Needs adjudication' || !!record.adjudication;
         const disabled = row.ambiguous || saving || (adjudicating && !needsAdjudication);
         el('decision').disabled = disabled;
         el('reason').disabled = disabled;
         el('adjudicator').disabled = disabled;
         el('save').disabled = disabled;
+        el('saveOnly').disabled = disabled;
+        el('criterion').disabled = disabled;
+        el('codeBoxes').querySelectorAll('input').forEach(box => { box.disabled = disabled; });
         el('identityWarning').textContent = row.ambiguous
             ? 'This paper has a missing or duplicate DOI/title identity and cannot be screened.'
             : adjudicating && !needsAdjudication ? 'Adjudication is available after two conflicting or unsure decisions.' : '';
+        const ruleable = adjudicating && agentStage() && !disabled;
+        el('ruleGroup').style.display = ruleable ? '' : 'none';
+        el('ruleAdd').checked = false;
+        el('ruleText').style.display = 'none';
+        el('ruleText').value = '';
+        syncDecisionButtons();
         dirty = false;
     }
     function render() {
@@ -115,11 +679,21 @@
             return;
         }
         el('stageLink').style.display = 'none';
+        const agentStage = !!data.stage.agents;
+        el('agentNote').style.display = agentStage ? '' : 'none';
+        el('humanNote').style.display = agentStage ? 'none' : '';
+        el('agentsLink').style.display = agentStage ? '' : 'none';
+        if (agentStage) currentRole = 'adjudicate';
         const records = data.candidates.map(recordFor);
         const finalCount = records.filter(r => /^(Agreed|Adjudicated):/.test(stateFor(r))).length;
         const conflicts = records.filter(r => stateFor(r) === 'Needs adjudication').length;
         el('status').textContent = `${data.candidates.length} candidates; ${finalCount} resolved, ${conflicts} need adjudication, ${data.candidates.length - finalCount - conflicts} awaiting reviews.`;
         if (data.inactive) el('status').textContent += ` ${data.inactive} earlier record(s) are retained but no longer eligible or uniquely identifiable.`;
+        const ag = data.agreement;
+        if (ag) {
+            el('status').textContent += ` Agreement between the two ${agentStage ? 'agents' : 'reviewers'} on include vs exclude: ${ag.agree} of ${ag.n} papers, Cohen's κ = ${ag.kappa.toFixed(2)} (unsure counts as include).`;
+            if (ag.jointExclusions) el('status').textContent += ` Of the ${ag.jointExclusions} papers both excluded, ${ag.samePrimaryCode} have the same primary code and ${ag.sharedCode} share at least one code.`;
+        }
         if (!data.candidates.length) {
             el('status').textContent += ' Include papers at title and abstract screening first.';
             return;
@@ -138,15 +712,33 @@
             const url = new URL(paper.url || (paper.doi ? 'https://doi.org/' + paper.doi : ''));
             if (url.protocol === 'https:' || url.protocol === 'http:') { link.href = url.href; link.style.display = ''; }
         } catch (e) { /* No usable link was recorded. */ }
-        el('state').textContent = stateFor(record);
-        el('reviews').textContent = data.stage.reviewers.map((name, i) => {
-            const review = record.reviews[String(i)];
-            return name + ': ' + (review ? review.decision + (review.reason ? ' - ' + review.reason : '') : 'pending');
-        }).join(' | ') + (record.adjudication ? ' | Adjudicator: ' + record.adjudication.adjudicator + ' - ' + record.adjudication.reason : '');
-        el('role').replaceChildren(...data.stage.reviewers.map((name, i) => new Option(name, String(i))), new Option('Adjudicator', 'adjudicate'));
+        const state = stateFor(record);
+        el('state').textContent = state;
+        el('state').className = 'decision-indicator ' + stateClass(state);
+        renderReviews(record);
+        renderCriteria(record);
+        renderGroups();
+        renderCounter();
+        const earlier = agentStage ? earlierFor(row) : [];
+        el('earlier').textContent = earlier.length
+            ? 'Your earlier blind label' + (earlier.length > 1 ? 's' : '') + ' for this paper: ' +
+              earlier.map(e => `${e.decision} (${e.source})`).join(', ') + '.'
+            : '';
+        el('earlier').style.display = earlier.length ? '' : 'none';
+        const clash = (data.codeConflicts || {})[row.paperId];
+        el('codeNote').textContent = clash
+            ? `Both excluded it, under different criteria: ${data.stage.reviewers.map((r, i) => `${agentStage ? agentLabel(r) : r}: ${clash.codes[i].join(', ')}`).join(' · ')}. ` +
+              (clash.shared.length ? `Shared: ${clash.shared.join(', ')}, so it is recorded under ${clash.primary}.` : `No code in common, so it is recorded under ${clash.primary}, the first in the protocol's order.`) +
+              ' The decision itself is agreed; only the code differs.'
+            : '';
+        el('codeNote').style.display = clash ? '' : 'none';
+        el('role').replaceChildren(...(agentStage ? [] : data.stage.reviewers.map((name, i) => new Option(name, String(i)))),
+            new Option('Adjudicator', 'adjudicate'));
         el('role').value = currentRole;
-        el('decision').replaceChildren(new Option('Include', 'include'), new Option('Exclude', 'exclude'),
-            ...(stage === 'full-text' ? [new Option('Not retrieved', 'not_retrieved')] : []), new Option('Unsure / deferred', 'unsure'));
+        el('decision').replaceChildren(new Option('Include', 'include'), new Option('Unsure / deferred', 'unsure'),
+            new Option('Exclude', 'exclude'), ...(stage === 'full-text' ? [new Option('Not retrieved', 'not_retrieved')] : []));
+        renderDecisionButtons();
+        el('roleGroup').style.display = el('role').options.length > 1 ? '' : 'none';
         setForm();
     }
     async function request(method, body) {
@@ -157,7 +749,7 @@
     }
     async function load() {
         if (!runId || !validStage) { el('status').textContent = 'Select a saved run and screening stage.'; return; }
-        try { data = await request('GET'); render(); }
+        try { data = await request('GET'); render(); if (agentStage()) loadRules(); loadCriteria(); }
         catch (e) { el('status').textContent = 'Could not load screening: ' + e.message; }
     }
     el('enable').onclick = async () => {
@@ -178,7 +770,8 @@
         const needsAction = row => {
             if (row.ambiguous) return false;
             const record = recordFor(row);
-            return currentRole === 'adjudicate' ? stateFor(record) === 'Needs adjudication'
+            return currentRole === 'adjudicate'
+                ? stateFor(record) === 'Needs adjudication' && (!groupFilter || disputeFor(record) === groupFilter)
                 : !record.reviews[currentRole];
         };
         let next = data.candidates.findIndex((row, i) => i > current && needsAction(row));
@@ -186,31 +779,120 @@
         if (next < 0) { el('error').textContent = 'No papers need action for the selected role.'; return; }
         current = next; el('error').textContent = ''; render();
     };
+    el('group').onchange = () => {
+        groupFilter = el('group').value;
+        const inGroup = row => !row.ambiguous && stateFor(recordFor(row)) === 'Needs adjudication' &&
+            (!groupFilter || disputeFor(recordFor(row)) === groupFilter);
+        if (!inGroup(data.candidates[current])) el('nextAction').click();
+    };
+    el('decision').addEventListener('change', () => {
+        const record = recordFor(data.candidates[current]);
+        updatePicker(el('decision').value === 'exclude' ? (agentStage() ? suggestedCodes(record) : []) : '');
+        if (autoReason && agentStage()) el('reason').value = pickerMode(el('decision').value)
+            ? suggestedNote(record, el('decision').value) : suggestedReason(record, el('decision').value);
+        updatePreview();
+        syncDecisionButtons();
+    });
+    el('criterion').addEventListener('change', () => { dirty = true; updatePreview(); });
+    el('codeBoxes').addEventListener('change', () => {
+        dirty = true;
+        if (autoReason && agentStage() && el('decision').value === 'exclude')
+            el('reason').value = suggestedNote(recordFor(data.candidates[current]), 'exclude');
+        updatePreview();
+    });
+    el('reason').addEventListener('input', updatePreview);
+    el('whoamiChange').onclick = () => {
+        el('adjudicatorGroup').dataset.editing = '1';
+        renderWhoami();
+        el('adjudicator').focus();
+    };
+    el('saveOnly').onclick = () => { moveOnSave = false; el('form').requestSubmit(); };
+    el('save').addEventListener('click', () => { moveOnSave = true; });
+    document.addEventListener('keydown', event => {
+        if (!data || !data.stage || el('screen').style.display === 'none' || saving) return;
+        const tag = (event.target && event.target.tagName) || '';
+        const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(tag);
+        if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && tag === 'TEXTAREA') {
+            event.preventDefault(); moveOnSave = true; el('form').requestSubmit(); return;
+        }
+        if (typing || event.metaKey || event.ctrlKey || event.altKey) return;
+        if (event.key === 'Enter' && tag !== 'BUTTON' && tag !== 'A') {
+            if (el('save').disabled) return;
+            event.preventDefault(); moveOnSave = true; el('form').requestSubmit(); return;
+        }
+        const value = {i: 'include', e: 'exclude', u: 'unsure'}[event.key.toLowerCase()];
+        const btn = value && el('decisionBtns').querySelector(`[data-value="${value}"]`);
+        if (btn && btn.style.display !== 'none' && !btn.disabled) { event.preventDefault(); btn.click(); }
+    });
+    el('reason').addEventListener('input', () => { autoReason = false; });
+    el('ruleAdd').onchange = () => {
+        const on = el('ruleAdd').checked;
+        el('ruleText').style.display = on ? '' : 'none';
+        if (on && !el('ruleText').value) {
+            const key = disputeFor(recordFor(data.candidates[current]));
+            const reason = composeReason();
+            el('ruleText').value = (/^(EC|IC)/.test(key) && !reason.startsWith(key) ? key + ': ' : '') + reason;
+        }
+        if (on) el('ruleText').focus();
+        if (missingShown) showMissing(collectMissing(), false);
+    };
+    ['adjudicator', 'ruleText'].forEach(id => el(id).addEventListener('input', () => { if (missingShown) showMissing(collectMissing(), false); }));
     el('role').onchange = () => {
         if (dirty && !confirm('Discard unsaved changes for this paper?')) { el('role').value = currentRole; return; }
         currentRole = el('role').value;
         setForm();
     };
-    ['decision', 'reason', 'adjudicator'].forEach(id => el(id).addEventListener('input', () => { dirty = true; }));
+    ['decision', 'reason', 'adjudicator', 'ruleText'].forEach(id => el(id).addEventListener('input', () => { dirty = true; }));
     window.addEventListener('beforeunload', event => { if (dirty || saving) { event.preventDefault(); event.returnValue = ''; } });
     el('form').onsubmit = async event => {
         event.preventDefault();
         if (saving) return;
-        const role = el('role').value, choice = el('decision').value, reason = el('reason').value.trim();
-        if ((role === 'adjudicate' || choice === 'exclude' || choice === 'not_retrieved') && !reason) {
-            el('error').textContent = 'Enter a reason or adjudication explanation.'; return;
+        const role = el('role').value, choice = el('decision').value, reason = composeReason();
+        const mode = pickerMode(choice), pick = el('criterion').value, codes = mode === 'exclusion' ? selectedCodes() : [];
+        const missing = collectMissing();
+        if (missing.some(m => m[0] === 'adjudicator')) { el('adjudicatorGroup').dataset.editing = '1'; renderWhoami(); }
+        if (missing.length) { showMissing(missing, true); return; }
+        showMissing([], false);
+        if (role === 'adjudicate' && agentStage()) {
+            const relevant = d => d !== 'exclude';
+            const clash = earlierFor(data.candidates[current]).filter(e => relevant(e.decision) !== relevant(choice));
+            if (clash.length && !confirm(`Earlier, screening blind, you labelled this paper ${clash.map(e => `${e.decision} (${e.source})`).join(' and ')}. Save "${choice}" anyway?`)) return;
         }
+        const ruleText = el('ruleAdd').checked ? el('ruleText').value.trim() : '';
         const payload = {version: data.stage.version, paperId: data.candidates[current].paperId,
             action: role === 'adjudicate' ? 'adjudicate' : 'review', decision: choice, reason};
+        if (codes.length) { payload.codes = codes; payload.criterion = codes[0]; }
+        if (mode === 'tag' && pick) payload.tag = pick;
+        const move = moveOnSave;
+        moveOnSave = true;
         if (role === 'adjudicate') payload.adjudicator = el('adjudicator').value;
         else payload.reviewer = Number(role);
         saving = true; el('form').querySelectorAll('input, select, textarea, button').forEach(node => { node.disabled = true; });
         el('error').textContent = '';
-        try { data = await request('PUT', payload); saving = false; render(); }
+        try {
+            data = await request('PUT', payload); saving = false;
+            if (role === 'adjudicate' && payload.adjudicator) {
+                lastAdjudicator = payload.adjudicator;
+                try { localStorage.setItem('rspAdjudicatorLabel', lastAdjudicator); } catch (e) { /* storage unavailable */ }
+            }
+            render();
+            if (move && goToNextNeedingAction()) { /* moved on to the next paper needing action */ }
+            else if (move && typeof showToast === 'function') showToast('Saved. No more papers need action here.', 'success');
+            if (ruleText) {
+                try {
+                    const resp = await fetch('/api/protocol/rulings', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                        body: JSON.stringify({text: ruleText, paperId: payload.paperId, runId})});
+                    const out = await resp.json();
+                    if (!resp.ok) throw new Error(out.error || ('HTTP ' + resp.status));
+                    rules = out.screeningRulings; renderRules();
+                    if (typeof showToast === 'function') showToast(`Rule saved to the protocol: ${out.rule.split(':')[0]}`, 'success');
+                } catch (e) { el('formError').textContent = 'Decision saved, but the rule was not: ' + e.message; }
+            }
+        }
         catch (e) {
             saving = false;
             el('form').querySelectorAll('input, select, textarea, button').forEach(node => { node.disabled = false; });
-            el('error').textContent = 'Decision not saved: ' + e.message + ' Your input remains on this page.';
+            el('formError').textContent = 'Decision not saved: ' + e.message + ' Your input remains on this page.';
         }
     };
     load();

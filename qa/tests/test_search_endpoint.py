@@ -761,8 +761,9 @@ def test_duplicate_dois_are_removed(mock_get, client):
     arxiv_mock.raise_for_status = MagicMock()
     arxiv_mock.text = arxiv_xml
 
-    # First call → HAL, second call → arXiv
-    mock_get.side_effect = [hal_mock, arxiv_mock]
+    # The connectors run in parallel, so answer by URL rather than by call
+    # order: an ordered list made this test fail whenever arXiv asked first.
+    mock_get.side_effect = lambda url, *args, **kwargs: arxiv_mock if "arxiv" in url else hal_mock
 
     resp = client.post(
         "/search",

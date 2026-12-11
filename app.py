@@ -5,7 +5,9 @@ import hashlib
 import html
 import io
 import json
+import math
 import os
+import random
 import re
 import smtplib
 import subprocess
@@ -16,7 +18,8 @@ import unicodedata
 import uuid
 import xml.etree.ElementTree as ET
 import zipfile
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from collections import Counter
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait
 from datetime import datetime, timedelta, timezone
 from email.mime.base import MIMEBase
 from email.mime.multipart import MIMEMultipart
@@ -30,7 +33,7 @@ from flask import Flask, render_template, request, jsonify, send_file, Response,
 app = Flask(__name__)
 app.config["TEMPLATES_AUTO_RELOAD"] = True
 
-RSP_VERSION = "v2.4.0"
+RSP_VERSION = "v2.5.0"
 
 @app.context_processor
 def inject_rsp_version():
@@ -2436,6 +2439,7 @@ def _assessment_templates(studies, protocol):
 
 _PROTOCOL_FIELDS = [
     "researchQuestions", "rationale", "outcomes",
+    "inclusionCriteria", "exclusionCriteria", "screeningRulings", "screeningTags", "screeningExamples",
     "reviewers", "screeningProcess",
     "registered", "registerName", "registrationNumber", "registrationDate",
     "synthesisMethod", "synthesisNotes",
@@ -2454,6 +2458,626 @@ def _load_protocol():
 @app.route("/api/protocol", methods=["GET"])
 def get_protocol_route():
     return jsonify(_load_protocol())
+
+
+_RULING_RE = re.compile(r"^\s*R(\d+)\s*:", re.M)
+_TAG_LINE_RE = re.compile(r"^\s*(?:[-*\u2022]\s*)?([A-Za-z][\w-]{0,30})\s*(?::|—|–|-)\s+(.+)$")
+
+
+def _short_text(text, limit=110):
+    text = " ".join(str(text or "").split())
+    return text if len(text) <= limit else text[:limit].rsplit(" ", 1)[0] + "…"
+
+
+def _protocol_criteria(protocol):
+    """The protocol's coded criteria and tags, for picking one when deciding a paper."""
+    def coded(field):
+        out = []
+        for line in str(protocol.get(field) or "").splitlines():
+            m = _CRITERION_LINE_RE.match(line)
+            if m:
+                text = line[m.end():].strip().lstrip("—–-").strip()
+                out.append({"code": _criterion_code(m.group(1)), "text": text, "short": _short_text(text)})
+        return out
+    tags = []
+    for line in str(protocol.get("screeningTags") or "").splitlines():
+        m = _TAG_LINE_RE.match(line)
+        if m and m.group(1).lower() not in ("tag", "tags", "etiqueta"):
+            tags.append({"code": m.group(1), "text": m.group(2).strip(), "short": _short_text(m.group(2))})
+    return {"inclusion": coded("inclusionCriteria"), "exclusion": coded("exclusionCriteria"), "tags": tags}
+
+
+@app.route("/api/protocol/criteria", methods=["GET"])
+def get_protocol_criteria():
+    return jsonify(_protocol_criteria(_load_protocol()))
+
+
+@app.route("/api/protocol/rulings", methods=["POST"])
+def add_protocol_ruling():
+    """Append one screening rule (R1, R2, ...) to the protocol, with the paper it came from.
+
+    Rules refine the criteria for the next screenings and are sent to the
+    agents; the source keeps a later run on the same papers honest.
+    """
+    data = request.get_json(silent=True) or {}
+    text = " ".join(str(data.get("text") or "").split())[:1000]
+    if not text:
+        return jsonify({"error": "Write the rule first."}), 400
+    source = []
+    if data.get("paperId"):
+        source.append(str(data["paperId"])[:200])
+    if data.get("runId") and _UUID_RE.fullmatch(str(data["runId"])):
+        source.append(f'run {str(data["runId"])[:8]}')
+    with _data_io_lock:
+        protocol = _load_protocol()
+        current = str(protocol.get("screeningRulings") or "").rstrip()
+        number = max([int(n) for n in _RULING_RE.findall(current)] + [0]) + 1
+        line = f"R{number}: {text}" + (f" (source: {'; '.join(source)})" if source else "")
+        protocol["screeningRulings"] = (current + "\n" + line).strip()
+        protocol["updatedAt"] = datetime.now(timezone.utc).replace(tzinfo=None).isoformat() + "Z"
+        _write_json_atomic(PROTOCOL_FILE, protocol)
+    return jsonify({"ok": True, "rule": line, "screeningRulings": protocol["screeningRulings"]})
+
+
+_EXAMPLE_RE = re.compile(r"^\s*E(\d+)\s*(?:\[|:)", re.M)
+_EXAMPLE_ID_RE = re.compile(r"^\s*E\d+\s*\[([^\]]+)\]", re.M)
+_EXAMPLES_MAX = 60  # keeps the agents' instructions well inside a local model's context
+
+
+def _example_line(number, pid, title, adjudication):
+    """One worked example: E3 [doi:...]: "Title" -> exclude (EC6; also EC8, EC13): the reviewer's note.
+
+    An exclusion shows its primary code and every other code that applies; an
+    inclusion shows its tag (core, context, ...).
+    """
+    codes = _decision_codes(adjudication) if adjudication["decision"] == "exclude" else []
+    tag = adjudication.get("tag") if adjudication["decision"] == "include" else ""
+    reason = " ".join(str(adjudication.get("reason") or "").split())
+    # The saved reason repeats what the picker added ("EC6 (also EC8): ...", "Include (core): ..."); keep it once.
+    if codes:
+        prefix = re.compile(r"^(?:(?:" + "|".join(re.escape(c) for c in codes) + r")(?:\s*\(also [^)]*\))?\s*[:.]\s*)+", re.I)
+        reason = prefix.sub("", reason)
+    reason = re.sub(r"^Include \([^)]*\)[:.]?\s*", "", reason)
+    title = " ".join(str(title or pid).split())[:200]
+    what = adjudication["decision"]
+    if codes:
+        what += f" ({codes[0]}" + (f"; also {', '.join(codes[1:])}" if len(codes) > 1 else "") + ")"
+    elif tag:
+        what += f" ({tag})"
+    return f'E{number} [{pid}]: "{title}" → {what}' + (f": {reason[:300]}" if reason else ".")
+
+
+@app.route("/api/protocol/examples", methods=["POST"])
+def add_protocol_examples():
+    """Turn the human decisions on a run's title & abstract conflicts into worked examples (E1, E2, ...).
+
+    The examples go to the agents with the criteria, so they read the criteria
+    the way the reviewer does. Each line keeps the paper's id: a later run that
+    screens the same papers is flagged, since its result on them would look
+    better than it is.
+    """
+    data = request.get_json(silent=True) or {}
+    run_id, search_id = str(data.get("runId") or ""), data.get("searchId")
+    if not _UUID_RE.fullmatch(run_id) or (search_id and not _UUID_RE.fullmatch(str(search_id))):
+        return jsonify({"error": "Invalid run or search ID"}), 400
+    with _data_io_lock:
+        target, error, status = _checklist_target(run_id, search_id)
+        if error:
+            return jsonify({"error": error}), status
+        run = target[1]
+        stage = _dual_stage(run, "title-abstract")
+        titles = {row["paperId"]: row["paper"].get("title") for row in _dual_candidates(run, "title-abstract")}
+        found = sorted((adj.get("timestamp") or "", pid, adj)
+                       for pid, record in ((stage or {}).get("records") or {}).items()
+                       for adj in [record.get("adjudication") or {}]
+                       if adj.get("decision") in ("include", "exclude") and not adj.get("audit"))
+        if not found:
+            return jsonify({"error": "This run has no decided conflicts yet. Decide them first."}), 409
+        protocol = _load_protocol()
+        current = "" if data.get("replace") else str(protocol.get("screeningExamples") or "").strip()
+        have = set(_EXAMPLE_ID_RE.findall(current))
+        number = max([int(n) for n in _EXAMPLE_RE.findall(current)] + [0])
+        room = _EXAMPLES_MAX - len(_EXAMPLE_RE.findall(current))
+        lines = []
+        for _, pid, adj in found:
+            if pid in have or len(lines) >= room:
+                continue
+            number += 1
+            lines.append(_example_line(number, pid, titles.get(pid), adj))
+        protocol["screeningExamples"] = "\n".join(x for x in [current] + lines if x).strip()
+        protocol["updatedAt"] = datetime.now(timezone.utc).replace(tzinfo=None).isoformat() + "Z"
+        _write_json_atomic(PROTOCOL_FILE, protocol)
+    return jsonify({"ok": True, "added": len(lines), "skipped": len(found) - len(lines),
+                    "examples": len(_EXAMPLE_RE.findall(protocol["screeningExamples"])),
+                    "screeningExamples": protocol["screeningExamples"]})
+
+
+def _examples_in_run(protocol, run):
+    """How many worked examples are papers of this run (their result there is not independent)."""
+    ids = {_screening_paper_id(doc) for doc in run.get("docs") or []}
+    return sum(1 for pid in _EXAMPLE_ID_RE.findall(str(protocol.get("screeningExamples") or "")) if pid in ids)
+
+
+def _rulings_from_run(protocol, run_id):
+    """How many screening rules were drawn from papers of this run."""
+    tag = f"run {str(run_id)[:8]}"
+    return sum(1 for line in str(protocol.get("screeningRulings") or "").splitlines() if tag in line)
+
+
+# --- Review Protocol import (.md, .txt, .docx), whatever the document's structure ---
+# The document is read into blocks (headings, paragraphs, list items,
+# tables). Sections are matched to protocol fields by their headings, in
+# English or Portuguese, whatever the numbering; criteria in tables or
+# lists become one line per criterion ("EC1: ..."), with their notes and
+# exceptions on the same line. Codes found anywhere are used when no
+# heading matches. Nothing is saved: the form is filled for review.
+
+_IMPORT_MAX_BYTES = 5 * 1024 * 1024
+_IMPORT_FIELD_CAP = 6000
+_IMPORT_SYNONYMS = {
+    # (field, kind): heading phrases, accents removed, lower case
+    "objective": ["objective", "objectives", "aim", "aims", "purpose", "goal", "goals", "objetivo", "objetivos",
+                  "finalidade", "proposito", "scope and objective"],
+    "researchQuestions": ["research question", "research questions", "review question", "review questions",
+                          "questoes de investigacao", "questao de investigacao", "perguntas de investigacao",
+                          "pergunta de investigacao", "questoes de pesquisa", "perguntas de pesquisa", "rq"],
+    "definitions": ["definitions", "definition", "glossary", "terminology", "definicoes", "glossario"],
+    "rationale": ["rationale", "background", "motivation", "justification", "justificacao", "justificativa",
+                  "motivacao", "contexto", "enquadramento"],
+    "eligibility": ["eligibility criteria", "eligibility", "selection criteria", "study selection criteria",
+                    "inclusion and exclusion criteria", "criterios de elegibilidade", "criterios de selecao",
+                    "criterios de inclusao e exclusao", "elegibilidade"],
+    "inclusionCriteria": ["inclusion criteria", "inclusion criterion", "inclusion", "criterios de inclusao",
+                          "criterio de inclusao", "inclusao"],
+    "exclusionCriteria": ["exclusion criteria", "exclusion criterion", "exclusion", "criterios de exclusao",
+                          "criterio de exclusao", "exclusao"],
+    "outcomes": ["outcomes", "outcome", "data items", "data extraction", "data extraction form", "data collection",
+                 "extraction form", "itens de dados", "extracao de dados", "formulario de extracao", "resultados de interesse"],
+    "screeningTags": ["tags", "tags for included studies", "study tags", "tag", "etiquetas", "etiquetas dos estudos"],
+    "screeningProcess": ["screening", "screening procedure", "screening process", "study selection", "selection process",
+                         "triagem", "processo de triagem", "selecao dos estudos", "processo de selecao"],
+}
+_IMPORT_FIELDS = ("researchQuestions", "rationale", "outcomes", "inclusionCriteria", "exclusionCriteria",
+                  "screeningTags", "screeningProcess")
+_INC_CODE_RE = re.compile(r"^\s*\(?((?:IC|CI|IN|I)\s?-?\s?\d{1,3})\)?\s*[:.)\-–—]?\s+", re.I)
+_EXC_CODE_RE = re.compile(r"^\s*\(?((?:EC|CE|EX|E)\s?-?\s?\d{1,3})\)?\s*[:.)\-–—]?\s+", re.I)
+_ANY_CODE_RE = re.compile(r"^\s*\(?([A-Z]{1,3}\s?-?\s?\d{1,3})\)?\s*[:.)\-–—]?\s+")
+_FULL_TEXT_ONLY_RE = re.compile(r"full[- ]text (?:stage|unavailable|not available|accessible|access)|"
+                                r"only at full[- ]text|texto (?:integral|completo) (?:indispon|acess)", re.I)
+
+
+def _import_norm(text):
+    text = unicodedata.normalize("NFKD", str(text or "").lower())
+    text = "".join(c for c in text if not unicodedata.combining(c))
+    text = re.sub(r"^[\s#*_]*(?:(?:section|secao|capitulo)\s+)?(?:\d+(?:\.\d+)*\.?|[ivx]+\.|[a-z]\))\s*", "", text)
+    return re.sub(r"[^a-z0-9 ]+", " ", text).strip()
+
+
+def _import_heading_kinds(text):
+    """Which fields a heading names, most specific first."""
+    norm = _import_norm(text)
+    words = set(norm.split())
+    kinds = []
+    for kind, phrases in _IMPORT_SYNONYMS.items():
+        for phrase in phrases:
+            if norm == phrase or norm.startswith(phrase + " ") or f" {phrase} " in f" {norm} " and len(phrase) > 3:
+                kinds.append(kind)
+                break
+            if len(phrase.split()) == 1 and phrase in words and phrase not in ("inclusion", "exclusion", "inclusao",
+                                                                               "exclusao", "rq", "aim", "goal"):
+                kinds.append(kind)
+                break
+    # "Inclusion and exclusion criteria" names the whole eligibility section.
+    if "inclusionCriteria" in kinds and "exclusionCriteria" in kinds:
+        kinds = [k for k in kinds if k not in ("inclusionCriteria", "exclusionCriteria")] + ["eligibility"]
+    if "eligibility" in kinds and len(kinds) > 1 and ("inclusionCriteria" in kinds or "exclusionCriteria" in kinds):
+        kinds.remove("eligibility")
+    return kinds
+
+
+def _import_clean(text):
+    text = re.sub(r"`([^`]*)`", r"\1", str(text or ""))
+    text = re.sub(r"\*\*(.+?)\*\*|__(.+?)__", lambda m: m.group(1) or m.group(2), text)
+    text = re.sub(r"(?<![\w*])\*(?!\s)(.+?)(?<!\s)\*(?![\w*])", r"\1", text)
+    text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
+    return " ".join(text.replace("<br>", " ").split())
+
+
+def _import_blocks_markdown(text):
+    """Blocks of a Markdown or plain-text document; fenced code is skipped."""
+    blocks, para, in_code, table = [], [], False, []
+
+    def flush():
+        if para:
+            blocks.append({"kind": "para", "text": _import_clean(" ".join(para))})
+            para.clear()
+        if table:
+            rows = [[_import_clean(c) for c in row.strip().strip("|").split("|")] for row in table
+                    if not re.fullmatch(r"\s*\|?[\s:|-]+\|?\s*", row)]
+            if rows:
+                blocks.append({"kind": "table", "rows": rows})
+            table.clear()
+
+    for raw in str(text).replace("\r\n", "\n").split("\n"):
+        line = raw.rstrip()
+        if re.match(r"^\s*(```|~~~)", line):
+            flush()
+            in_code = not in_code
+            continue
+        if in_code:
+            continue
+        if line.strip().startswith("|"):
+            if para:
+                flush()
+            table.append(line)
+            continue
+        if table:
+            flush()
+        if not line.strip():
+            flush()
+            continue
+        heading = re.match(r"^(#{1,6})\s+(.*?)\s*#*\s*$", line)
+        bold = re.match(r"^\s*(?:\*\*|__)(.+?)(?:\*\*|__)\s*:?\s*$", line)
+        numbered = re.match(r"^\s*(\d+(?:\.\d+)*)\.?\s+([A-ZÀ-Ý][^.!?]{2,90})$", line)
+        item = re.match(r"^(\s*)(?:[-*+•]|\d+[.)]|[a-z][.)])\s+(.*)$", line)
+        if not item and _ANY_CODE_RE.match(line):
+            item = re.match(r"^(\s*)(.*)$", line)  # "EC1: ..." on its own line is a criterion
+        if heading:
+            flush()
+            blocks.append({"kind": "heading", "level": len(heading.group(1)), "text": _import_clean(heading.group(2))})
+        elif bold and _import_heading_kinds(bold.group(1)):
+            flush()
+            blocks.append({"kind": "heading", "level": 7, "text": _import_clean(bold.group(1)).rstrip(":").strip()})
+        elif numbered and not item and _import_heading_kinds(numbered.group(2)):
+            flush()
+            blocks.append({"kind": "heading", "level": 1 + numbered.group(1).count("."), "text": numbered.group(2)})
+        elif item:
+            flush()
+            blocks.append({"kind": "item", "indent": len(item.group(1).expandtabs(4)) // 2,
+                           "text": _import_clean(item.group(2))})
+        elif para or not blocks or blocks[-1]["kind"] != "item" or not raw.startswith(" "):
+            para.append(line.strip())
+        else:
+            blocks[-1]["text"] += " " + _import_clean(line)
+    flush()
+    return blocks
+
+
+def _import_blocks_docx(data):
+    """Blocks of a .docx: heading styles or outline levels, numbered lists, tables."""
+    ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+    w = "{%s}" % ns["w"]
+    with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        root = ET.fromstring(zf.read("word/document.xml"))
+    body = root.find("w:body", ns)
+    blocks = []
+
+    def para_text(p):
+        parts = []
+        for node in p.iter():
+            if node.tag == w + "t":
+                parts.append(node.text or "")
+            elif node.tag in (w + "tab",):
+                parts.append(" ")
+            elif node.tag in (w + "br", w + "cr"):
+                parts.append(" ")
+        return " ".join("".join(parts).split())
+
+    for child in list(body) if body is not None else []:
+        if child.tag == w + "p":
+            text = para_text(child)
+            if not text:
+                continue
+            ppr = child.find("w:pPr", ns)
+            style = ""
+            level = None
+            numbered = False
+            indent = 0
+            if ppr is not None:
+                st = ppr.find("w:pStyle", ns)
+                style = (st.get(w + "val") if st is not None else "") or ""
+                outline = ppr.find("w:outlineLvl", ns)
+                if outline is not None and str(outline.get(w + "val", "")).isdigit():
+                    level = int(outline.get(w + "val")) + 1
+                num = ppr.find("w:numPr", ns)
+                if num is not None:
+                    numbered = True
+                    ilvl = num.find("w:ilvl", ns)
+                    indent = int(ilvl.get(w + "val", "0")) if ilvl is not None else 0
+            m = re.search(r"(?:heading|ttulo|titulo|berschrift|kop|titre)\s*(\d)", style, re.I)
+            if m:
+                level = int(m.group(1))
+            elif style.lower() == "title":
+                level = 1
+            bold_only = all((r.find("w:rPr/w:b", ns) is not None) for r in child.findall("w:r", ns)
+                            if "".join(t.text or "" for t in r.findall("w:t", ns)).strip())
+            if level is not None:
+                blocks.append({"kind": "heading", "level": level, "text": text})
+            elif bold_only and len(text) < 100 and _import_heading_kinds(text):
+                blocks.append({"kind": "heading", "level": 7, "text": text.rstrip(":")})
+            elif numbered or re.match(r"^\s*[-•]\s+", text):
+                blocks.append({"kind": "item", "indent": indent, "text": re.sub(r"^\s*[-•]\s+", "", text)})
+            else:
+                blocks.append({"kind": "para", "text": text})
+        elif child.tag == w + "tbl":
+            rows = []
+            for tr in child.findall("w:tr", ns):
+                cells = [" ".join(para_text(p) for p in tc.findall(".//w:p", ns)).strip()
+                         for tc in tr.findall("w:tc", ns)]
+                if any(cells):
+                    rows.append(cells)
+            if rows:
+                blocks.append({"kind": "table", "rows": rows})
+    return blocks
+
+
+def _import_sections(blocks):
+    """Headings with their own content and the content of their subsections."""
+    sections = []
+    for i, block in enumerate(blocks):
+        if block["kind"] != "heading":
+            continue
+        own, nested, j = [], [], i + 1
+        while j < len(blocks) and not (blocks[j]["kind"] == "heading" and blocks[j]["level"] <= block["level"]):
+            if blocks[j]["kind"] == "heading":
+                nested.append(j)
+            elif not nested:
+                own.append(blocks[j])
+            j += 1
+        sections.append({"index": i, "heading": block["text"], "level": block["level"],
+                         "kinds": _import_heading_kinds(block["text"]), "own": own, "all": blocks[i + 1:j],
+                         "children": nested})
+    return sections
+
+
+def _import_table_lines(rows, field):
+    header = [_import_norm(c) for c in rows[0]]
+    id_header = bool(header) and re.fullmatch(r"(id|code|codigo|rq|q|#|no|n|ref|criterion id|item|tag|etiqueta)", header[0] or "")
+    body = rows[1:] if (id_header or any(h in ("criterion", "criterio", "question", "questao", "description",
+                                               "descricao", "exclude when", "include when") for h in header)) else rows
+    keep = list(range(1, len(header)))
+    if field == "researchQuestions":
+        question_cols = [k for k in keep if re.search(r"question|questao|pergunta", header[k] or "")]
+        keep = question_cols or keep[:1]
+    lines = []
+    for row in body:
+        cells = [c.strip() for c in row]
+        first = cells[0] if cells else ""
+        rest = [cells[k] for k in keep if k < len(cells) and cells[k]]
+        if first and (id_header or _ANY_CODE_RE.match(first + " ") or re.fullmatch(r"[A-Z]{1,3}\s?-?\d{1,3}", first)):
+            text = " — ".join(rest)
+            lines.append(f"{first}: {text}" if text else first)
+        else:
+            lines.append(" — ".join(c for c in cells if c))
+    return lines
+
+
+def _import_render(blocks, field):
+    """One line per paragraph, criterion or table row; nested items join their parent."""
+    lines, last_item_indent = [], None
+    for block in blocks:
+        if block["kind"] == "heading":
+            lines.append(block["text"].rstrip(":") + ":")
+            last_item_indent = None
+        elif block["kind"] == "para":
+            lines.append(block["text"])
+            last_item_indent = None
+        elif block["kind"] == "item":
+            if last_item_indent is not None and block["indent"] > last_item_indent and lines:
+                lines[-1] = lines[-1].rstrip(".;") + "; " + block["text"]
+            else:
+                lines.append(block["text"])
+                last_item_indent = block["indent"]
+        elif block["kind"] == "table":
+            lines.extend(_import_table_lines(block["rows"], field))
+            last_item_indent = None
+    text = "\n".join(line for line in lines if line.strip())
+    return text if len(text) <= _IMPORT_FIELD_CAP else text[:_IMPORT_FIELD_CAP].rsplit("\n", 1)[0] + "\n…"
+
+
+def _import_split_eligibility(blocks):
+    """A single eligibility section: split it at "Inclusion…" / "Exclusion…" labels."""
+    parts = {"inclusionCriteria": [], "exclusionCriteria": []}
+    current = None
+    for block in blocks:
+        label = block.get("text", "") if block["kind"] in ("para", "heading") else ""
+        kinds = _import_heading_kinds(label.split(":")[0]) if label and len(label.split(":")[0]) < 60 else []
+        if "inclusionCriteria" in kinds or "exclusionCriteria" in kinds:
+            current = "inclusionCriteria" if "inclusionCriteria" in kinds else "exclusionCriteria"
+            after = label.split(":", 1)[1].strip() if ":" in label else ""
+            if after:
+                parts[current].append({"kind": "para", "text": after})
+            continue
+        if current:
+            parts[current].append(block)
+    return parts
+
+
+def _import_add_codes(text, prefix):
+    """Number uncoded criteria (list items and table rows) when none has a code."""
+    lines = text.split("\n")
+    code_re = _INC_CODE_RE if prefix == "IC" else _EXC_CODE_RE
+    if any(code_re.match(line) for line in lines):
+        return text, 0
+    count = 0
+    out = []
+    for line in lines:
+        if line.endswith(":") or len(line) < 3:
+            out.append(line)
+            continue
+        if count == 0 and re.search(r"\b(when|if|apply|all|any|every|following|quando|seguintes|todos)\b.*:$|:\s*$", line):
+            out.append(line)
+            continue
+        count += 1
+        out.append(f"{prefix}{count}: {line}")
+    return "\n".join(out), count
+
+
+def _import_extract(blocks):
+    sections = _import_sections(blocks)
+    fields, sources, warnings = {}, {}, []
+
+    def best(kind):
+        """Criteria come from the most specific heading; descriptive fields from the most general."""
+        found = [s for s in sections if kind in s["kinds"]]
+        if not found:
+            return None
+        pick = max if kind in ("researchQuestions", "inclusionCriteria", "exclusionCriteria", "eligibility") else min
+        level = pick(s["level"] for s in found)
+        return next(s for s in found if s["level"] == level)
+
+    # Objective (first paragraph only) + research questions + definitions
+    rq_parts, rq_sources = [], []
+    objective = best("objective")
+    if objective:
+        first = next((b["text"] for b in objective["own"] if b["kind"] == "para"), "")
+        if first:
+            rq_parts.append("Objective: " + first)
+            rq_sources.append(objective["heading"])
+    rq = best("researchQuestions")
+    if rq:
+        rq_parts.append(_import_render(rq["all"], "researchQuestions"))
+        rq_sources.append(rq["heading"])
+    definitions = best("definitions")
+    if definitions and (not rq or definitions["index"] not in rq["children"] and definitions is not rq):
+        rq_parts.append("Definitions:\n" + _import_render(definitions["all"], "researchQuestions"))
+        rq_sources.append(definitions["heading"])
+    if rq_parts:
+        fields["researchQuestions"] = "\n".join(p for p in rq_parts if p)
+        sources["researchQuestions"] = " + ".join(rq_sources)
+
+    for field in ("rationale", "screeningProcess", "screeningTags"):
+        section = best(field)
+        if section:
+            fields[field] = _import_render(section["all"], field)
+            sources[field] = section["heading"]
+    outcomes = best("outcomes")
+    if outcomes:
+        if outcomes["children"]:
+            intro = _import_render(outcomes["own"], "outcomes")
+            items = [blocks[i]["text"] for i in outcomes["children"]]
+            fields["outcomes"] = (intro + "\n" if intro else "") + "Items: " + "; ".join(
+                re.sub(r"^\d+(\.\d+)*\s*", "", t) for t in items)
+        else:
+            fields["outcomes"] = _import_render(outcomes["all"], "outcomes")
+        sources["outcomes"] = outcomes["heading"]
+
+    # Eligibility: explicit inclusion / exclusion sections, else a combined section, else codes anywhere
+    eligibility = best("eligibility")
+    for field in ("inclusionCriteria", "exclusionCriteria"):
+        section = best(field)
+        if section:
+            text = _import_render(section["all"], field)
+            parent = next((s for s in sections if s["index"] < section["index"] and section["index"] in s["children"]
+                           and "eligibility" in s["kinds"]), None)
+            if parent and field == "inclusionCriteria":
+                intro = _import_render(parent["own"], field)
+                text = (intro + "\n" + text) if intro else text
+            fields[field], sources[field] = text, section["heading"]
+    if eligibility and not ("inclusionCriteria" in fields and "exclusionCriteria" in fields):
+        parts = _import_split_eligibility(eligibility["all"])
+        for field, part in parts.items():
+            if field not in fields and part:
+                fields[field], sources[field] = _import_render(part, field), eligibility["heading"]
+    for field, code_re in (("inclusionCriteria", _INC_CODE_RE), ("exclusionCriteria", _EXC_CODE_RE)):
+        if field in fields:
+            continue
+        coded = []
+        for block in blocks:
+            if block["kind"] in ("para", "item") and code_re.match(block["text"]):
+                coded.append(block["text"])
+            elif block["kind"] == "table":
+                coded.extend(line for line in _import_table_lines(block["rows"], field) if code_re.match(line))
+        if coded:
+            fields[field], sources[field] = "\n".join(coded), "criteria codes found in the document"
+
+    for field, prefix in (("inclusionCriteria", "IC"), ("exclusionCriteria", "EC")):
+        if field in fields:
+            fields[field], added = _import_add_codes(fields[field], prefix)
+            if added:
+                warnings.append(f"The {'inclusion' if prefix == 'IC' else 'exclusion'} criteria had no codes: "
+                                f"RSP numbered them {prefix}1–{prefix}{added}. Check the numbering.")
+    full_text_only = []
+    for field in ("inclusionCriteria", "exclusionCriteria"):
+        for line in fields.get(field, "").split("\n"):
+            m = _ANY_CODE_RE.match(line)
+            if m and _FULL_TEXT_ONLY_RE.search(line):
+                full_text_only.append(re.sub(r"\s", "", m.group(1)))
+    if full_text_only:
+        warnings.append(f"{', '.join(full_text_only)} can only be judged on the full text. The agents screen "
+                        "titles and abstracts and are told to set such criteria aside; you may also remove them here.")
+    return fields, sources, warnings
+
+
+def _import_ai_extract(cfg, text):
+    """Ask the AI service to copy the fields out of a document the headings did not explain."""
+    system = ("You extract fields from a systematic review protocol. Copy the text word for word from the document; "
+              "never summarise, translate or invent. Put each inclusion or exclusion criterion on its own line, "
+              "starting with its code (for example IC1: or EC1:), with its notes and exceptions on the same line. "
+              "Include the review objective, the research questions and any definitions in researchQuestions. "
+              "Use an empty string for a field the document does not contain. Respond with ONLY a JSON object: "
+              '{"researchQuestions": "", "rationale": "", "outcomes": "", "inclusionCriteria": "", '
+              '"exclusionCriteria": "", "screeningProcess": ""}')
+    reply = _ai_chat(cfg, system, "Protocol:\n\n" + text[:60000], timeout=600,
+                     options={"num_ctx": 32768, "num_predict": 8192})
+    parsed = _extract_json_object(reply) or {}
+    fields, warnings = {}, []
+    doc_words = set(_evidence_words(text))
+    for field in _IMPORT_FIELDS:
+        value = str(parsed.get(field) or "").strip()
+        if not value:
+            continue
+        fields[field] = value[:_IMPORT_FIELD_CAP]
+        words = [w for w in _evidence_words(value) if len(w) >= 4]
+        if words and sum(w in doc_words for w in words) / len(words) < 0.85:
+            warnings.append(f"{field}: the AI text does not match the document closely; it may be reworded. "
+                            "Compare it with the document before saving.")
+    return fields, warnings
+
+
+@app.route("/api/protocol/import", methods=["POST"])
+def import_protocol_route():
+    """Read a protocol document and propose the protocol fields. Never saves."""
+    upload = request.files.get("file")
+    if not upload or not upload.filename:
+        return jsonify({"error": "Choose a protocol file (.md, .txt or .docx)."}), 400
+    name = upload.filename.lower()
+    data = upload.read(_IMPORT_MAX_BYTES + 1)
+    if len(data) > _IMPORT_MAX_BYTES:
+        return jsonify({"error": "The file is larger than 5 MB."}), 400
+    try:
+        if name.endswith(".docx"):
+            blocks = _import_blocks_docx(data)
+        elif name.endswith((".md", ".markdown", ".txt", ".text")):
+            blocks = _import_blocks_markdown(data.decode("utf-8-sig", errors="replace"))
+        elif name.endswith(".pdf") or name.endswith(".doc"):
+            return jsonify({"error": "PDF and old .doc files cannot be read. Save the protocol as .docx or .md "
+                                     "(in Word: File → Save As) and import that."}), 400
+        else:
+            return jsonify({"error": "Use a .md, .txt or .docx file."}), 400
+    except (zipfile.BadZipFile, KeyError, ET.ParseError):
+        return jsonify({"error": "This .docx file could not be read."}), 400
+    cfg = _load_ai_config()
+    service = {"enabled": bool(cfg.get("enabled") and cfg.get("model")), "model": cfg.get("model", ""),
+               "vendor": cfg.get("vendor") or cfg.get("provider", ""), "local": _agent_is_local(cfg)}
+    if request.form.get("mode") == "ai":
+        if not service["enabled"]:
+            return jsonify({"error": "Set up the AI Screening Assistant in Settings first."}), 400
+        doc_text = "\n".join(("#" * b["level"] + " " + b["text"]) if b["kind"] == "heading" else
+                             ("- " + b["text"]) if b["kind"] == "item" else
+                             "\n".join(" | ".join(r) for r in b["rows"]) if b["kind"] == "table" else b["text"]
+                             for b in blocks)
+        try:
+            fields, warnings = _import_ai_extract(cfg, doc_text)
+        except Exception as exc:
+            return jsonify({"error": "The AI service could not read the protocol: " + _friendly_ai_error(exc, cfg)}), 502
+        sources = {f: "AI extraction" for f in fields}
+    else:
+        fields, sources, warnings = _import_extract(blocks)
+    headings = [b["text"] for b in blocks if b["kind"] == "heading"]
+    return jsonify({"fields": fields, "sources": sources, "warnings": warnings,
+                    "missing": [f for f in _IMPORT_FIELDS if f not in fields], "headings": headings[:80],
+                    "aiService": service, "mode": request.form.get("mode") or "headings"})
 
 
 @app.route("/api/protocol", methods=["POST"])
@@ -2487,10 +3111,11 @@ _AI_DEFAULTS = {
     "enabled": False,
     "provider": "ollama",              # "ollama" | "openai"
     "endpoint": "http://localhost:11434",
-    "model": "llama3.1",
+    "model": "gemma4:12b",             # the Settings recommendation for 12–16 GB machines
     "apiKey": "",                       # only for openai-compatible endpoints
     "vendor": "",                       # UI preset id, "" = custom
     "profiles": {},                     # per-vendor {provider, endpoint, model, apiKey}
+    "agents": {},                       # agent screening: {"A"|"B": {vendor, provider, endpoint, model}}
 }
 
 
@@ -2502,6 +3127,8 @@ def _load_ai_config():
     merged.update({k: cfg[k] for k in _AI_DEFAULTS if k in cfg})
     if not isinstance(merged["profiles"], dict):
         merged["profiles"] = {}
+    if not isinstance(merged["agents"], dict):
+        merged["agents"] = {}
     return merged
 
 
@@ -2530,7 +3157,7 @@ def get_ai_config_route():
     key = cfg.pop("apiKey", "")
     cfg["apiKeyConfigured"] = bool(key)  # never return the key itself
     cfg["profiles"] = {
-        name: {"endpoint": p.get("endpoint", ""), "model": p.get("model", ""),
+        name: {"provider": p.get("provider", ""), "endpoint": p.get("endpoint", ""), "model": p.get("model", ""),
                "apiKeyConfigured": bool(p.get("apiKey"))}
         for name, p in cfg["profiles"].items() if isinstance(p, dict)
     }
@@ -2561,8 +3188,9 @@ def set_ai_config_route():
     }
     profiles[vendor] = {k: cfg[k] for k in ("provider", "endpoint", "model", "apiKey")}
     cfg["profiles"] = profiles
+    cfg["agents"] = existing["agents"]  # agent screening settings live in the same file
     _write_json_atomic(AI_CONFIG_FILE, cfg)
-    safe = {k: v for k, v in cfg.items() if k not in ("apiKey", "profiles")}
+    safe = {k: v for k, v in cfg.items() if k not in ("apiKey", "profiles", "agents")}
     safe["apiKeyConfigured"] = bool(cfg["apiKey"])
     return jsonify({"ok": True, "config": safe})
 
@@ -2617,6 +3245,47 @@ SCREENING_SCHEMA = {
     "additionalProperties": False,
 }
 
+AGENT_SCREENING_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "inclusion": {
+            "type": "object",
+            "properties": {"status": {"type": "string", "enum": ["met", "not_met", "unclear"]},
+                           "evidence": {"type": "string"}},
+            "required": ["status", "evidence"],
+            "additionalProperties": False,
+        },
+        "exclusions": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"criterion": {"type": "string"},
+                               "status": {"type": "string", "enum": ["met", "unclear"]},
+                               "evidence": {"type": "string"},
+                               "exception": {"type": "string",
+                                             "enum": ["applies", "does_not_apply", "unclear", "none"]}},
+                "required": ["criterion", "status", "evidence", "exception"],
+                "additionalProperties": False,
+            },
+        },
+        "reason": {"type": "string"},
+        "confidence": {"type": "integer"},
+    },
+    "required": ["inclusion", "exclusions", "reason", "confidence"],
+    "additionalProperties": False,
+}
+
+AGENT_CHECK_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "verdict": {"type": "string",
+                    "enum": ["exclusion_stands", "exception_applies", "inclusion_holds", "unclear"]},
+        "reason": {"type": "string"},
+    },
+    "required": ["verdict", "reason"],
+    "additionalProperties": False,
+}
+
 
 def _anthropic_chat(cfg, system_prompt, user_prompt, timeout, schema=None):
     """One request to Claude through the native Messages API.
@@ -2657,8 +3326,12 @@ def _anthropic_chat(cfg, system_prompt, user_prompt, timeout, schema=None):
     return "".join(block.text for block in response.content if block.type == "text")
 
 
-def _ai_chat(cfg, system_prompt, user_prompt, timeout=60, schema=None):
+def _ai_chat(cfg, system_prompt, user_prompt, timeout=60, schema=None, think=False, options=None):
     """One chat completion against the configured backend. Returns text.
+
+    `think` lets Ollama models reason before answering; only the agents'
+    re-check or verifier asks for it. `options` adds Ollama model options
+    (context size, cap on answer length). Other backends ignore both.
 
     `schema` (a JSON schema) is enforced where the backend supports it
     (Claude); other backends rely on the prompt and on JSON extraction.
@@ -2670,43 +3343,56 @@ def _ai_chat(cfg, system_prompt, user_prompt, timeout=60, schema=None):
         headers = {"Content-Type": "application/json"}
         if cfg.get("apiKey"):
             headers["Authorization"] = f"Bearer {cfg['apiKey']}"
-        resp = requests.post(
-            _openai_chat_url(endpoint),
-            headers=headers,
-            json={
-                "model": cfg["model"],
-                "messages": [
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt},
-                ],
-                "temperature": 0,
-            },
-            timeout=timeout,
-        )
-        resp.raise_for_status()
-        return resp.json()["choices"][0]["message"]["content"]
-    # Ollama native chat API
-    resp = requests.post(
-        f"{endpoint}/api/chat",
-        json={
+        body = {
             "model": cfg["model"],
             "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
-            "stream": False,
-            "options": {"temperature": 0},
-            "format": "json",
-        },
-        timeout=timeout,
-    )
+            "temperature": 0,
+        }
+        url = _openai_chat_url(endpoint)
+        resp = requests.post(url, headers=headers, json=body, timeout=timeout)
+        if resp.status_code == 400 and "temperature" in resp.text.lower():
+            # Reasoning models (e.g. OpenAI o-series, GPT-5) accept only their
+            # default temperature; ask again without the parameter.
+            body.pop("temperature")
+            resp = requests.post(url, headers=headers, json=body, timeout=timeout)
+        resp.raise_for_status()
+        return resp.json()["choices"][0]["message"]["content"]
+    # Ollama native chat API. Screening needs one short JSON answer, so
+    # thinking is switched off unless the caller asks for it: reasoning models (Qwen 3.x, Gemma 4) think by
+    # default under Ollama, which makes every paper several times slower and
+    # can break the JSON format. Models that cannot switch it off fall back
+    # to their lowest level; an Ollama too old for the field gets the request
+    # without it.
+    body = {
+        "model": cfg["model"],
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ],
+        "stream": False,
+        "options": dict({"temperature": 0}, **(options or {})),
+        "format": "json",
+        "think": bool(think),
+    }
+    url = f"{endpoint}/api/chat"
+    resp = requests.post(url, json=body, timeout=timeout)
+    if resp.status_code == 400 and "think" in resp.text.lower():
+        body.pop("think")
+        resp = requests.post(url, json=body, timeout=timeout)
     resp.raise_for_status()
     return resp.json()["message"]["content"]
 
 
 def _extract_json_object(text):
-    """Pull the first JSON object out of an LLM reply (models often wrap it)."""
-    text = (text or "").strip()
+    """Pull the first JSON object out of an LLM reply (models often wrap it).
+
+    Reasoning text some servers leave in the reply (<think>...</think>) is
+    dropped first, so braces inside it cannot be mistaken for the answer.
+    """
+    text = re.sub(r"<think>.*?</think>", "", str(text or ""), flags=re.S | re.I).strip()
     try:
         return json.loads(text)
     except (ValueError, TypeError):
@@ -2720,10 +3406,10 @@ def _extract_json_object(text):
     return None
 
 
-def _build_screening_prompt(protocol, filters, query):
+def _build_screening_prompt(protocol, filters, query, role=None, rules=None, response=None):
     parts = [
-        "You are assisting title-and-abstract screening for a systematic literature review.",
-        "Assess whether the paper should be INCLUDED in the review based only on its title and abstract.",
+        role or "You are assisting title-and-abstract screening for a systematic literature review.",
+        "Assess whether the paper should be INCLUDED in the review based only on its title, abstract and keywords.",
     ]
     if query:
         parts.append(f"Search query of the review: {query}")
@@ -2731,6 +3417,18 @@ def _build_screening_prompt(protocol, filters, query):
         parts.append(f"Research questions: {protocol['researchQuestions']}")
     if protocol.get("outcomes"):
         parts.append(f"Data/outcomes sought: {protocol['outcomes']}")
+    if protocol.get("inclusionCriteria"):
+        parts.append(f"Inclusion criteria: {protocol['inclusionCriteria']}")
+    if protocol.get("exclusionCriteria"):
+        parts.append(f"Exclusion criteria: {protocol['exclusionCriteria']}")
+    if protocol.get("screeningRulings"):
+        parts.append("Screening rules agreed by the review team (they refine the criteria above; apply them): "
+                     f"{protocol['screeningRulings']}")
+    if protocol.get("screeningExamples"):
+        parts.append("Worked examples: papers the reviewer has already decided, with the decision and, where given, "
+                     "the criterion and the reviewer's note. Use them to read the criteria the way the reviewer "
+                     "does; judge each new paper on its own record, never by resemblance to an example alone:\n"
+                     f"{protocol['screeningExamples']}")
     criteria = []
     if filters.get("includeTerms"):
         criteria.append(f"papers should relate to: {', '.join(filters['includeTerms'])}")
@@ -2739,13 +3437,15 @@ def _build_screening_prompt(protocol, filters, query):
     if filters.get("yearFrom") or filters.get("yearTo"):
         criteria.append(f"publication year {filters.get('yearFrom') or '*'}-{filters.get('yearTo') or '*'}")
     if criteria:
-        parts.append("Eligibility criteria: " + "; ".join(criteria) + ".")
-    parts.append(
+        parts.append("Search filters already applied: " + "; ".join(criteria) + ".")
+    if rules:
+        parts.append(rules)
+    parts.append(response or (
         'Respond with ONLY a JSON object, no other text: '
         '{"decision": "include" | "exclude" | "unsure", '
         '"reason": "<one short sentence>", "confidence": <integer 0-100>}. '
         'Use "unsure" when the abstract gives too little information.'
-    )
+    ))
     return "\n".join(parts)
 
 
@@ -2768,37 +3468,55 @@ def ai_screen_suggest():
         pid = str(paper.get("paperId") or "").strip()
         if not pid:
             continue
-        title = (paper.get("title") or "").strip()
-        abstract = (paper.get("abstract") or "").strip()
-        user_prompt = f"Title: {title}\n"
-        if paper.get("year"):
-            user_prompt += f"Year: {paper['year']}\n"
-        if paper.get("journal"):
-            user_prompt += f"Venue: {paper['journal']}\n"
-        user_prompt += f"Abstract: {abstract or '(no abstract available)'}"
         try:
-            reply = _ai_chat(cfg, system_prompt, user_prompt, schema=SCREENING_SCHEMA)
-            parsed = _extract_json_object(reply)
-            decision = str((parsed or {}).get("decision", "")).lower()
-            if decision not in ("include", "exclude", "unsure"):
-                # One retry with a stricter reminder; small models often add prose around the JSON.
-                reply = _ai_chat(cfg, system_prompt, user_prompt +
-                                 "\n\nYour previous answer could not be read. Reply with ONLY the JSON object.",
-                                 schema=SCREENING_SCHEMA)
-                parsed = _extract_json_object(reply)
-                decision = str((parsed or {}).get("decision", "")).lower()
-            if decision not in ("include", "exclude", "unsure"):
-                raise ValueError(f"model returned no valid decision: {reply[:120]!r}")
-            suggestions[pid] = {
-                "decision": decision,
-                "reason": str((parsed or {}).get("reason", ""))[:500],
-                "confidence": max(0, min(100, _to_int((parsed or {}).get("confidence"), 50))),
-                "model": cfg["model"],
-                "vendor": cfg.get("vendor") or cfg["provider"],
-            }
+            suggestions[pid] = dict(_ai_screen_paper(cfg, system_prompt, paper),
+                                    model=cfg["model"], vendor=cfg.get("vendor") or cfg["provider"])
         except Exception as exc:
             errors.append({"paperId": pid, "error": _friendly_ai_error(exc, cfg)})
     return jsonify({"suggestions": suggestions, "errors": errors, "model": cfg["model"]})
+
+
+def _screening_user_prompt(paper):
+    """The per-paper part of a screening request: title, year, venue, keywords, abstract."""
+    title = (paper.get("title") or "").strip()
+    abstract = (paper.get("abstract") or "").strip()
+    user_prompt = f"Title: {title}\n"
+    if paper.get("year"):
+        user_prompt += f"Year: {paper['year']}\n"
+    if paper.get("journal"):
+        user_prompt += f"Venue: {paper['journal']}\n"
+    keywords = paper.get("keywords") or []
+    if isinstance(keywords, str):
+        keywords = re.split(r"[;,|]", keywords)
+    keywords = [" ".join(str(k).split()) for k in keywords if str(k).strip()][:15]
+    if keywords:
+        user_prompt += "Keywords: " + "; ".join(keywords)[:300] + "\n"
+    return user_prompt + f"Abstract: {abstract or '(no abstract available)'}"
+
+
+def _ai_screen_paper(cfg, system_prompt, paper):
+    """One title/abstract judgement: {"decision", "reason", "confidence"}.
+
+    Raises when the model gives no readable decision after one retry.
+    """
+    user_prompt = _screening_user_prompt(paper)
+    reply = _ai_chat(cfg, system_prompt, user_prompt, schema=SCREENING_SCHEMA)
+    parsed = _extract_json_object(reply)
+    decision = str((parsed or {}).get("decision", "")).lower()
+    if decision not in ("include", "exclude", "unsure"):
+        # One retry with a stricter reminder; small models often add prose around the JSON.
+        reply = _ai_chat(cfg, system_prompt, user_prompt +
+                         "\n\nYour previous answer could not be read. Reply with ONLY the JSON object.",
+                         schema=SCREENING_SCHEMA)
+        parsed = _extract_json_object(reply)
+        decision = str((parsed or {}).get("decision", "")).lower()
+    if decision not in ("include", "exclude", "unsure"):
+        raise ValueError(f"model returned no valid decision: {str(reply)[:120]!r}")
+    return {
+        "decision": decision,
+        "reason": str((parsed or {}).get("reason", "")).strip()[:500],
+        "confidence": max(0, min(100, _to_int((parsed or {}).get("confidence"), 50))),
+    }
 
 
 @app.route("/api/ai-config/test", methods=["POST"])
@@ -2943,6 +3661,1527 @@ def pull_ai_model_route():
         return jsonify({"ok": True, "message": f"Model '{name}' downloaded."})
     except Exception as exc:
         return jsonify({"ok": False, "message": _friendly_ai_error(exc, cfg)})
+
+
+# --- API: Agent screening (two LLM researchers + human adjudicator) ---
+# Two independent LLM "researchers" screen every title and abstract as
+# reviewers 0 and 1 of the two-reviewer module: matching definite decisions
+# become final, while disagreements and "unsure" go to the human adjudicator.
+# Agent B never sees agent A's answer, and the two should be different model
+# families. A calibration sample, screened blind by the human first, measures
+# how many relevant papers the pair would lose before the full run is trusted.
+
+_AGENT_IDS = ("A", "B")
+_AGENT_ROLES = {
+    "A": ("You are Researcher A, the first screener of a systematic literature review. "
+          "Judge each paper on its own merits against the review described below."),
+    "B": ("You are Researcher B, an independent second screener of a systematic literature review, acting as "
+          "the advocate for inclusion. You do not see the other screener's decision. Before you let an exclusion "
+          "criterion apply, look actively for a way the paper meets the inclusion criteria or falls under an "
+          "exception or condition written in that criterion; let it apply only when you find none."),
+}
+_AGENT_RULES = ("Decision rules: work through the criteria before deciding. An exclusion criterion applies only "
+                "when the title or abstract clearly shows it, and only after you have checked any exception or "
+                "condition written in it. When you are in doubt, say \"unclear\": a missed relevant study is "
+                "worse than an extra one to check. Criteria that can only be judged on the full text (for "
+                "example whether the full text is available) do not apply at this stage.")
+# Agents report on the criteria, not a verdict: RSP derives the decision, so
+# doubt becomes "unsure" even when a model sounds certain, and every
+# exclusion rests on words quoted from the title or abstract.
+# criteria-v3: an agent's "unsure" counts as include (an uncertain record goes on to full text).
+# criteria-v4: the agents also see each record's keywords.
+_AGENT_METHOD = "criteria-v4"
+_AGENT_RESPONSE = (
+    'Respond with ONLY a JSON object, no other text:\n'
+    '{"inclusion": {"status": "met" | "not_met" | "unclear", "evidence": "<at most 12 words copied from the '
+    'title or abstract>"},\n'
+    ' "exclusions": [{"criterion": "<its code or short name>", "status": "met" | "unclear", '
+    '"evidence": "<at most 12 words copied from the title or abstract>", '
+    '"exception": "applies" | "does_not_apply" | "unclear" | "none"}],\n'
+    ' "reason": "<one sentence, at most 25 words>", "confidence": <integer 0-100>}\n'
+    '"inclusion" judges the inclusion criteria together: "met" when the paper meets them, "not_met" only when '
+    'the title or abstract shows that one of them fails. '
+    'List in "exclusions" only the exclusion criteria that apply or may apply, in the protocol\'s order; leave '
+    'the list empty when none does. "exception" says whether an exception or condition written in that '
+    'criterion saves the paper ("none" when the criterion has none). '
+    'Copy the evidence word for word from the title or abstract; if you cannot point to such words, the '
+    'status is "unclear".')
+# When both agents exclude a paper under a criterion that carries an
+# exception, each agent re-checks its own exclusion with reasoning on.
+_AGENT_CHECK_ROLE = ("You are re-checking your own exclusion of a paper in title-and-abstract screening for a "
+                     "systematic literature review. Think it through carefully before you answer.")
+_AGENT_CHECK_RESPONSE = (
+    'Your only task: decide whether your exclusion stands. It does not stand when an exception or condition '
+    'written in the exclusion criterion you cited applies to this paper, or when the paper meets the inclusion '
+    'criteria by a route the exclusion overlooked. '
+    'Respond with ONLY a JSON object, no other text: {"verdict": "exclusion_stands" | "exception_applies" | '
+    '"inclusion_holds" | "unclear", "reason": "<one short sentence>"}. Answer "unclear" when the title and '
+    'abstract do not settle it.')
+_AGENT_CHECK_TIMEOUT = 300
+# Optional Agent C: a third model family that screens, blind and with
+# reasoning on, only the papers both A and B excluded. If it does not
+# exclude a paper too, the paper goes to the human instead of the
+# self re-check above.
+_AGENT_VERIFIER = "C"
+# Agent C also re-screens the papers both agents included: one it excludes
+# comes to the human at title and abstract (seconds) instead of going
+# straight to full text (minutes).
+_AGENT_VERIFIER_ROLE = ("You are Researcher C, an independent verifier in a systematic literature review. You do "
+                        "not see the other screeners' decisions. Think carefully through each criterion before "
+                        "you answer.")
+# Local models: a context size that stays the same for every call of a run (a
+# change makes Ollama reload the model; see _agent_ollama_options) and a cap on
+# answer length, so a run-away answer cannot block the queue. Reasoning counts
+# towards the cap.
+_AGENT_OLLAMA_OPTIONS = {"num_ctx": 12288, "num_predict": 700}
+_AGENT_OLLAMA_REASONING_OPTIONS = {"num_ctx": 12288, "num_predict": 6144}
+
+
+def _agent_ollama_options(system_prompt, think=False):
+    """Ollama options for one agent call: a larger context window when the instructions are long.
+
+    Rules and worked examples can make the instructions several thousand
+    tokens long; a window that is too small silently cuts the start of the
+    prompt. The size depends only on the instructions, which stay the same
+    for a whole run, so Ollama does not reload the model between papers.
+    """
+    base = _AGENT_OLLAMA_REASONING_OPTIONS if think else _AGENT_OLLAMA_OPTIONS
+    # chars/3 counts tokens cautiously; 3000 tokens leave room for a long abstract. Room for a
+    # reasoning answer is kept in every call, so a model's screening and its re-check (prompts
+    # of about the same length) get the same window and the model is not reloaded between them.
+    need = len(system_prompt or "") // 3 + 3000 + _AGENT_OLLAMA_REASONING_OPTIONS["num_predict"]
+    ctx = base["num_ctx"]
+    while ctx < need and ctx < 32768:
+        ctx += 4096
+    return dict(base, num_ctx=ctx)
+_AGENT_SAMPLE_DEFAULT = 100
+_AGENT_TARGET_DEFAULT = 0.95
+_AGENT_JOBS = {}
+_AGENT_JOBS_LOCK = threading.Lock()
+
+
+def _ai_profiles(cfg):
+    """Configured AI services by vendor id, including the active one."""
+    profiles = {k: v for k, v in cfg["profiles"].items() if isinstance(v, dict)}
+    active = _ai_vendor_id(cfg.get("vendor"))
+    if active not in profiles and cfg.get("endpoint"):
+        profiles[active] = {k: cfg.get(k, "") for k in ("provider", "endpoint", "model", "apiKey")}
+    return profiles
+
+
+def _agent_specs(cfg):
+    """Saved agents: A and B always (empty when unset), C only when configured."""
+    agents = cfg.get("agents") or {}
+    specs = {a: dict(agents[a]) if isinstance(agents.get(a), dict) else {} for a in _AGENT_IDS}
+    verifier = agents.get(_AGENT_VERIFIER)
+    if isinstance(verifier, dict) and verifier.get("vendor") and verifier.get("model"):
+        specs[_AGENT_VERIFIER] = dict(verifier)
+    return specs
+
+
+def _agent_cfg(agent, cfg=None):
+    """Connection settings for one agent; the key comes from the chosen service's profile."""
+    cfg = dict(cfg or _load_ai_config())
+    spec = _agent_specs(cfg)[agent]
+    if not spec.get("vendor") or not spec.get("model"):
+        raise ValueError(f"Agent {agent} is not configured. Choose a service and a model for it first.")
+    vendor = _ai_vendor_id(spec["vendor"])
+    profile = _ai_profiles(cfg).get(vendor) or {}
+    cfg.update({"vendor": vendor, "provider": spec.get("provider") or profile.get("provider") or "openai",
+                "endpoint": (spec.get("endpoint") or profile.get("endpoint") or "").rstrip("/"),
+                "model": spec["model"], "apiKey": profile.get("apiKey", "")})
+    return cfg
+
+
+def _agent_is_local(cfg):
+    endpoint = str(cfg.get("endpoint", ""))
+    return (cfg.get("provider") == "ollama" or cfg.get("vendor") in ("ollama", "lmstudio")
+            or any(h in endpoint for h in ("localhost", "127.0.0.1", "host.docker.internal", "//192.168.", "//10.")))
+
+
+@app.route("/api/agents/config", methods=["GET"])
+def get_agents_config():
+    cfg = _load_ai_config()
+    profiles = [{"vendor": name, "provider": p.get("provider", ""), "endpoint": p.get("endpoint", ""),
+                 "model": p.get("model", ""), "apiKeyConfigured": bool(p.get("apiKey"))}
+                for name, p in sorted(_ai_profiles(cfg).items()) if p.get("endpoint")]
+    return jsonify({"agents": _agent_specs(cfg), "profiles": profiles})
+
+
+@app.route("/api/agents/config", methods=["POST"])
+def set_agents_config():
+    data = request.get_json(silent=True) or {}
+    cfg = _load_ai_config()
+    profiles = _ai_profiles(cfg)
+    agents = {}
+    for agent in _AGENT_IDS + (_AGENT_VERIFIER,):
+        spec = data.get(agent) if isinstance(data.get(agent), dict) else {}
+        if agent == _AGENT_VERIFIER and not (spec.get("vendor") and spec.get("model")):
+            continue  # Agent C is optional
+        vendor = _ai_vendor_id(spec.get("vendor"))
+        model = str(spec.get("model") or "").strip()[:200]
+        profile = profiles.get(vendor)
+        if not profile or not profile.get("endpoint"):
+            return jsonify({"error": f"Agent {agent}: set up this service first in "
+                                     "Settings → AI Screening Assistant (Test & Save)."}), 400
+        if not model:
+            return jsonify({"error": f"Agent {agent}: choose a model."}), 400
+        agents[agent] = {"vendor": vendor, "provider": profile.get("provider") or "openai",
+                         "endpoint": str(profile.get("endpoint", "")).rstrip("/"), "model": model}
+    cfg["agents"] = agents
+    _write_json_atomic(AI_CONFIG_FILE, cfg)
+    return jsonify({"ok": True, "agents": agents})
+
+
+def _agent_run_filters(run):
+    f = run.get("filters") if isinstance(run.get("filters"), dict) else {}
+    out = {"includeTerms": _split_filter_terms(f.get("includeTerms", [])),
+           "excludeTerms": _split_filter_terms(f.get("excludeTerms", []))}
+    for key in ("yearFrom", "yearTo"):
+        if f.get(key):
+            out[key] = f[key]
+    return out
+
+
+def _agent_prompts(run, protocol=None, verifier=None):
+    """System prompts of both agents for this run, and a short hash of them.
+
+    The hash pins the protocol, criteria, query and filters the agents were
+    given, so a run is never screened half with one version and half with
+    another.
+    """
+    protocol = _load_protocol() if protocol is None else protocol
+    filters, query = _agent_run_filters(run), run.get("query") or ""
+    prompts = {a: _build_screening_prompt(protocol, filters, query, role=_AGENT_ROLES[a], rules=_AGENT_RULES,
+                                          response=_AGENT_RESPONSE)
+               for a in _AGENT_IDS}
+    if verifier and verifier.get("model"):
+        prompts[_AGENT_VERIFIER] = _build_screening_prompt(protocol, filters, query, role=_AGENT_VERIFIER_ROLE,
+                                                           rules=_AGENT_RULES, response=_AGENT_RESPONSE)
+        prompts["verifierModel"] = f'{verifier.get("vendor", "")}/{verifier["model"]}'
+    else:
+        prompts["check"] = _build_screening_prompt(protocol, filters, query, role=_AGENT_CHECK_ROLE,
+                                                   response=_AGENT_CHECK_RESPONSE)
+        prompts["checkCriteria"] = ", ".join(sorted(_criteria_with_exceptions(protocol.get("exclusionCriteria")),
+                                                    key=_criterion_sort_key))
+    rules = _agent_rule_codes(protocol.get("exclusionCriteria"))
+    if rules:
+        prompts["rules"] = ", ".join(f"{kind}={code}" for kind, code in sorted(rules.items()))
+    prompts["method"] = _AGENT_METHOD
+    digest = hashlib.sha256(json.dumps(prompts, sort_keys=True).encode("utf-8")).hexdigest()[:12]
+    return prompts, digest
+
+
+def _agent_snapshot(cfgs, digest):
+    snap = {a: {"vendor": cfgs[a].get("vendor", ""), "model": cfgs[a]["model"]}
+            for a in _AGENT_IDS + (_AGENT_VERIFIER,) if a in cfgs}
+    snap["promptHash"] = digest
+    return snap
+
+
+def _agent_review_entry(agent, cfg, result, digest, timestamp):
+    reason = result["reason"] or ("No reason given by the model." if result["decision"] == "exclude" else "")
+    entry = {"decision": result["decision"], "reason": reason, "timestamp": timestamp,
+             "agent": agent, "model": cfg["model"], "vendor": cfg.get("vendor") or cfg.get("provider", ""),
+             "confidence": result["confidence"], "promptHash": digest}
+    for key in ("criteria", "initialDecision", "check", "shadowVote"):
+        if result.get(key) is not None:
+            entry[key] = result[key]
+    if result.get("rule"):
+        # Decided by a fixed rule on the metadata, not by the model.
+        entry.update(model="rule", vendor="rsp", rule=result["rule"])
+    return entry
+
+
+_CRITERION_CODE_RE = re.compile(r"([A-Za-z]{1,4})\s?(\d{1,3})")
+_CRITERION_LINE_RE = re.compile(r"^\s*(?:[-*\u2022]\s*)?([A-Za-z]{1,4}\s?\d{1,3})\s*[:.)]")
+_CRITERION_EXCEPTION_RE = re.compile(
+    r"\b(exception|except|unless|keep it when|keep them when|do not exclude|if such|judge \w+ on)\b", re.I)
+
+
+def _criterion_code(text):
+    """"EC 1: AI is the object" -> "EC1"; text without a code is kept, trimmed."""
+    match = _CRITERION_CODE_RE.search(str(text or ""))
+    return (match.group(1).upper() + match.group(2)) if match else str(text or "").strip()[:40]
+
+
+def _criterion_sort_key(code):
+    match = _CRITERION_CODE_RE.fullmatch(code)
+    return (match.group(1), int(match.group(2))) if match else (code, 0)
+
+
+def _protocol_code_order(protocol=None):
+    """Exclusion codes in the protocol's order of application (EC1, EC2, ...).
+
+    The order is the order of the exclusion criteria in the Review Protocol,
+    so adding a criterion (e.g. EC15) or moving one changes it.
+    """
+    return [c["code"] for c in _protocol_criteria(_load_protocol() if protocol is None else protocol)["exclusion"]]
+
+
+def _normalize_codes(values, order=None):
+    """A decision's exclusion codes: normalised, each once, in the protocol's order.
+
+    Codes the protocol does not list keep their natural order after the listed ones.
+    """
+    if isinstance(values, str):
+        values = re.split(r"[;,\s]+", values)
+    codes = []
+    for value in values or []:
+        code = _criterion_code(str(value)[:20]) if value else ""
+        if code and code not in codes:
+            codes.append(code)
+    rank = {c: i for i, c in enumerate(order or [])}
+    return sorted(codes, key=lambda c: (rank.get(c, len(rank)), _criterion_sort_key(c)))
+
+
+def _decision_codes(decision):
+    """All exclusion codes of a stored decision. Older decisions held one code only."""
+    codes = (decision or {}).get("codes")
+    if isinstance(codes, list) and codes:
+        return list(codes)
+    return [decision["criterion"]] if (decision or {}).get("criterion") else []
+
+
+def _codes_from_body(body, decision, order):
+    """{"codes": [...], "criterion": primary} for an exclusion, from codes[] or a single criterion."""
+    if decision != "exclude":
+        return {}
+    raw = body.get("codes") if isinstance(body.get("codes"), list) else [body.get("criterion")]
+    codes = _normalize_codes([c for c in raw[:30] if isinstance(c, str)], order)
+    return {"codes": codes, "criterion": codes[0]} if codes else {}
+
+
+def _joint_codes(first, second, order):
+    """The codes of a decision two reviewers agree on, and the primary code that PRISMA counts.
+
+    The primary code is the first, in the protocol's order, that both reviewers
+    gave; with none in common, the first of all their codes. A code conflict is
+    flagged when their own primary codes differ.
+    """
+    first, second = _normalize_codes(first, order), _normalize_codes(second, order)
+    shared = [c for c in first if c in second]
+    codes = _normalize_codes(first + second, order)
+    out = {"codes": codes, "criterion": (shared or codes or [None])[0]}
+    if first and second and first[0] != second[0]:
+        out["codeConflict"] = {"codes": [first, second], "shared": shared}
+    return out if codes else {}
+
+
+def _criteria_with_exceptions(text):
+    """Codes of the exclusion criteria whose own line carries an exception or condition."""
+    codes = set()
+    for line in str(text or "").splitlines():
+        match = _CRITERION_LINE_RE.match(line)
+        if match and _CRITERION_EXCEPTION_RE.search(line[match.end():]):
+            codes.add(_criterion_code(match.group(1)))
+    return codes
+
+
+def _evidence_words(text):
+    return re.findall(r"[a-z0-9]+", str(text or "").lower())
+
+
+def _evidence_supported(evidence, text):
+    """Whether quoted evidence comes from the paper: most of its words occur in it."""
+    words = _evidence_words(evidence)
+    have = set(_evidence_words(text))
+    long_words = [w for w in words if len(w) >= 3]
+    if not long_words:
+        return bool(words) and all(w in have for w in words)
+    return sum(w in have for w in long_words) / len(long_words) >= 0.6
+
+
+def _criterion_status(value, allowed, aliases, default):
+    value = str(value or "").strip().lower().replace(" ", "_").replace("-", "_")
+    value = aliases.get(value, value)
+    return value if value in allowed else default
+
+
+def _agent_structured_decision(parsed, text):
+    """Derive an agent's decision from its per-criterion answer.
+
+    Exclude: an exclusion criterion is met, with evidence found in the paper
+    and no exception that saves it (or the inclusion criteria clearly fail,
+    with nothing in doubt). Include: the inclusion criteria are met and no
+    exclusion is in doubt. Everything else, including an answer that claims
+    both inclusion and a met exclusion, is "unsure" and goes to a human.
+    """
+    inclusion = parsed.get("inclusion") if isinstance(parsed.get("inclusion"), dict) else {}
+    inc_status = _criterion_status(inclusion.get("status"), ("met", "not_met", "unclear"),
+                                   {"yes": "met", "no": "not_met", "notmet": "not_met"}, "unclear")
+    inc_evidence = str(inclusion.get("evidence") or "").strip()[:300]
+    if inc_status == "not_met" and not _evidence_supported(inc_evidence, text):
+        inc_status = "unclear"
+    exclusions = []
+    for item in parsed.get("exclusions") or []:
+        if not isinstance(item, dict):
+            continue
+        status = _criterion_status(item.get("status"), ("met", "unclear"),
+                                   {"applies": "met", "yes": "met", "maybe": "unclear", "possible": "unclear"},
+                                   "")
+        if not status:
+            continue  # listed as not applying
+        evidence = str(item.get("evidence") or "").strip()[:300]
+        if status == "met" and not _evidence_supported(evidence, text):
+            status = "unclear"
+        exception = _criterion_status(
+            item.get("exception"), ("applies", "does_not_apply", "unclear", "none"),
+            {"yes": "applies", "true": "applies", "no": "does_not_apply", "false": "does_not_apply",
+             "doesnt_apply": "does_not_apply", "not_applicable": "none", "n/a": "none", "na": "none", "": "none"},
+            "unclear")
+        exclusions.append({"criterion": _criterion_code(item.get("criterion")), "status": status,
+                           "evidence": evidence, "exception": exception})
+    blocking = [e for e in exclusions if e["status"] == "met" and e["exception"] in ("does_not_apply", "none")]
+    doubtful = [e for e in exclusions if e["status"] == "unclear" or e["exception"] == "unclear"]
+    model_reason = str(parsed.get("reason") or "").strip()
+    if blocking and inc_status != "met":
+        first = blocking[0]
+        decision, basis = "exclude", f'{first["criterion"]}: "{first["evidence"]}". {model_reason}'
+    elif blocking:
+        decision, basis = "unsure", (f'Contradictory answer: inclusion criteria met but {blocking[0]["criterion"]} '
+                                     f'also met. {model_reason}')
+    elif inc_status == "not_met" and not doubtful:
+        decision, basis = "exclude", f'Inclusion criteria not met: "{inc_evidence}". {model_reason}'
+    elif inc_status == "met" and not doubtful:
+        decision, basis = "include", model_reason
+    else:
+        open_points = ", ".join(e["criterion"] for e in doubtful) or "inclusion criteria"
+        decision, basis = "unsure", f"In doubt ({open_points}). {model_reason}"
+    return {"decision": decision, "reason": basis.strip()[:500],
+            "confidence": max(0, min(100, _to_int(parsed.get("confidence"), 50))),
+            "criteria": {"inclusion": {"status": inc_status, "evidence": inc_evidence}, "exclusions": exclusions}}
+
+
+def _agent_screen_paper(cfg, system_prompt, paper, think=False):
+    """One agent's per-criterion judgement of a paper, with the derived decision.
+
+    Raises when the model gives no readable answer after one retry.
+    """
+    user_prompt = _screening_user_prompt(paper)
+    parsed = None
+    options = _agent_ollama_options(system_prompt, think)
+    timeout = _AGENT_CHECK_TIMEOUT if think else 120
+    for attempt in range(2):
+        prompt = user_prompt if not attempt else (
+            user_prompt + "\n\nYour previous answer could not be read. Reply with ONLY the JSON object.")
+        reply = _ai_chat(cfg, system_prompt, prompt, timeout=timeout, schema=AGENT_SCREENING_SCHEMA,
+                         think=think, options=options)
+        parsed = _extract_json_object(reply)
+        if isinstance(parsed, dict) and isinstance(parsed.get("inclusion"), dict):
+            return _agent_structured_decision(parsed, user_prompt)
+    raise ValueError(f"model returned no valid answer: {str(reply)[:120]!r}")
+
+
+def _agent_codes(review):
+    """Every exclusion criterion an agent found met with no exception (a fixed rule: its code)."""
+    if review.get("rule"):
+        return [review["rule"]]
+    return [item.get("criterion") for item in ((review.get("criteria") or {}).get("exclusions") or [])
+            if item.get("criterion") and item.get("status") == "met"
+            and item.get("exception") in ("does_not_apply", "none")]
+
+
+def _agent_first_criterion(review):
+    """The criterion an exclusion rests on: a fixed rule's code, or the first met criterion the agent cited."""
+    codes = _agent_codes(review)
+    return codes[0] if codes else None
+
+
+def _review_codes(review):
+    """The exclusion codes of one review: chosen by a human, or found met by an agent."""
+    return _decision_codes(review) or (_agent_codes(review) if review.get("agent") or review.get("rule") else [])
+
+
+def _agent_cited_criteria(result):
+    criteria = result.get("criteria") or {}
+    return {e["criterion"] for e in criteria.get("exclusions") or []
+            if e.get("status") == "met" and e.get("exception") in ("does_not_apply", "none")}
+
+
+def _agent_needs_check(results, check_codes):
+    """Both agents excluded, and at least one cited a criterion that has an exception."""
+    if not check_codes or any((results.get(a) or {}).get("decision") != "exclude" for a in _AGENT_IDS):
+        return False
+    return any(_agent_cited_criteria(results[a]) & check_codes for a in _AGENT_IDS)
+
+
+def _agent_check_exclusion(cfg, check_prompt, paper, result):
+    """The agent re-checks its own exclusion with reasoning on. Never raises:
+    a check that fails counts as "unclear", so the paper goes to a human."""
+    user_prompt = (_screening_user_prompt(paper) + "\n\nYour exclusion: " + result["reason"] +
+                   "\nDoes this exclusion stand?")
+    try:
+        reply = _ai_chat(cfg, check_prompt, user_prompt, timeout=_AGENT_CHECK_TIMEOUT,
+                         schema=AGENT_CHECK_SCHEMA, think=True, options=_agent_ollama_options(check_prompt, True))
+        parsed = _extract_json_object(reply) or {}
+        verdict = _criterion_status(parsed.get("verdict"), ("exclusion_stands", "exception_applies",
+                                                             "inclusion_holds", "unclear"), {}, "unclear")
+        return {"verdict": verdict, "reason": str(parsed.get("reason") or "").strip()[:500]}
+    except Exception as exc:
+        return {"verdict": "unclear", "reason": f"Re-check failed: {_friendly_ai_error(exc, cfg)}"[:500]}
+
+
+def _agent_verify(cfg, prompt, paper, pair_decision="exclude"):
+    """Agent C screens, blind and reasoning, a paper A and B agreed on.
+
+    A joint exclusion is upheld only if C excludes too; a joint inclusion
+    is upheld unless C excludes. Never raises: a verifier that fails leaves
+    the paper with the human (exclusion) or on its way to full text
+    (inclusion), the cautious outcome either way.
+    """
+    kind = "exclusion" if pair_decision == "exclude" else "inclusion"
+    base = {"by": _AGENT_VERIFIER, "model": cfg["model"], "kind": kind}
+    try:
+        result = _agent_screen_paper(cfg, prompt, paper, think=True)
+    except Exception as exc:
+        return dict(base, verdict="unclear", upheld=kind == "inclusion",
+                    reason=f"Verifier failed: {_friendly_ai_error(exc, cfg)}"[:500])
+    decision = result["decision"]
+    if kind == "exclusion":
+        upheld = decision == "exclude"
+        verdict = {"exclude": "exclusion_stands", "include": "inclusion_holds"}.get(decision, "unclear")
+    else:
+        upheld = decision != "exclude"
+        verdict = "inclusion_stands" if upheld else "exclusion_found"
+    return dict(base, verdict=verdict, upheld=upheld, reason=result["reason"], decision=decision,
+                criteria=result.get("criteria"))
+
+
+def _agent_shadow_vote(cfg, prompt, paper):
+    try:
+        result = _agent_screen_paper(cfg, prompt, paper, think=True)
+    except Exception as exc:
+        return {"by": _AGENT_VERIFIER, "model": cfg["model"], "decision": None,
+                "reason": f"Vote failed: {_friendly_ai_error(exc, cfg)}"[:500]}
+    return {"by": _AGENT_VERIFIER, "model": cfg["model"], "decision": result["decision"],
+            "reason": result["reason"], "criteria": result.get("criteria")}
+
+
+def _agent_shadow_metrics(pairs):
+    """How Agent C's conflict votes compare with the human's decisions.
+
+    `pairs` are (Agent C's decision, human decision). Relevant means not
+    excluded. A wrong exclusion (C excludes what the human kept) is the
+    error that would lose a study if C broke ties; a wrong inclusion only
+    costs a full-text read.
+    """
+    pairs = [(c, h) for c, h in pairs if c and h]
+    if not pairs:
+        return None
+    relevant = lambda d: d != "exclude"
+    return {"n": len(pairs),
+            "agree": sum(1 for c, h in pairs if relevant(c) == relevant(h)),
+            "wrongExclusions": sum(1 for c, h in pairs if c == "exclude" and relevant(h)),
+            "wrongInclusions": sum(1 for c, h in pairs if relevant(c) and h == "exclude"),
+            "unsure": sum(1 for c, _ in pairs if c == "unsure")}
+
+
+def _check_upheld(check):
+    """Whether a re-check or Agent C kept the pair's decision."""
+    return check["upheld"] if "upheld" in check else check.get("verdict") == "exclusion_stands"
+
+
+def _agent_unsure_as_include(result):
+    """An agent's "unsure" counts as include: an uncertain record goes on to full text.
+
+    The agent's own answer stays in initialDecision. Two agents that include
+    or are unsure therefore form a joint inclusion, which the verifier then
+    checks; "unsure" next to an exclusion is still a conflict for the human.
+    """
+    if result.get("decision") != "unsure" or result.get("rule"):
+        return result
+    return dict(result, decision="include", initialDecision=result.get("initialDecision") or "unsure")
+
+
+def _agent_apply_check(result, check):
+    out = dict(result, check=check, initialDecision=result.get("initialDecision") or result["decision"])
+    if not _check_upheld(check):
+        out["decision"] = "unsure"
+        what = "Inclusion" if check.get("kind") == "inclusion" else "Exclusion"
+        who = (f'by Agent {check["by"]} ({check.get("model", "")})' if check.get("by") else "on re-check")
+        out["reason"] = (f'{what} not upheld {who} ({check["verdict"].replace("_", " ")}): '
+                         f'{check["reason"]} Initial reason: {result["reason"]}')[:500]
+    return out
+
+
+# --- Fixed rules on the metadata, applied before the agents ---
+# Only for criteria the protocol states: an earlier version of a paper whose
+# published version is in the same run, a record whose language is known
+# not to be English, and a record typed as editorial or front matter. The
+# rule cites the protocol's own code.
+
+_RULE_KEYWORDS = {
+    "duplicate": re.compile(r"duplicate|earlier version", re.I),
+    "language": re.compile(r"not in english|non-english|language other than english", re.I),
+    "nontechnical": re.compile(r"editorial|front matter|preface|erratum", re.I),
+}
+_RULE_NONTECHNICAL_TYPES = {"editorial", "erratum", "paratext", "front matter", "retraction"}
+
+
+def _agent_rule_codes(text):
+    """{"duplicate": "EC12", ...} for the rule kinds the exclusion criteria state."""
+    codes = {}
+    for line in str(text or "").splitlines():
+        match = _CRITERION_LINE_RE.match(line)
+        if not match:
+            continue
+        for kind, pattern in _RULE_KEYWORDS.items():
+            if kind not in codes and pattern.search(line[match.end():]):
+                codes[kind] = _criterion_code(match.group(1))
+    return codes
+
+
+def _float_or_zero(value):
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _is_preprint(paper):
+    doi = str(paper.get("doi") or "").lower()
+    return ("preprint" in str(paper.get("docType") or "").lower() or doi.startswith("10.48550/arxiv")
+            or "zenodo" in doi or "ssrn" in doi or str(paper.get("source") or "").lower() == "arxiv")
+
+
+def _agent_rule_findings(papers, codes):
+    """{paperId: {"rule", "reason"}} for papers a fixed rule excludes."""
+    findings = {}
+    if codes.get("duplicate"):
+        groups = {}
+        for pid, paper in papers.items():
+            key = _normalize_title_for_match(paper.get("title"))
+            if len(key) >= 25:
+                groups.setdefault(key, []).append(pid)
+        for pids in groups.values():
+            published = [p for p in pids if not _is_preprint(papers[p])]
+            if len(pids) < 2 or not published:
+                continue
+            kept = papers[published[0]]
+            for pid in pids:
+                if _is_preprint(papers[pid]):
+                    findings[pid] = {"rule": codes["duplicate"], "reason": (
+                        f'{codes["duplicate"]} (rule): earlier version of the published record '
+                        f'{kept.get("doi") or kept.get("title", "")[:80]} in this run.')}
+    for pid, paper in papers.items():
+        if pid in findings:
+            continue
+        language = str(paper.get("language") or "").lower()
+        confidence = _float_or_zero(paper.get("languageConfidence"))
+        if codes.get("language") and paper.get("languageSource") != "api":
+            # The language was guessed by RSP when the search ran; guess again with
+            # the current detector (older runs kept guesses from a weaker one).
+            language, confidence = _detect_language(f'{paper.get("title") or ""} {paper.get("abstract") or ""}')
+        if (codes.get("language") and language and not language.startswith("en")
+                and (paper.get("languageSource") == "api" or confidence >= 0.95)):
+            findings[pid] = {"rule": codes["language"],
+                             "reason": f'{codes["language"]} (rule): record language is "{language}".'}
+        elif codes.get("nontechnical") and str(paper.get("docType") or "").lower() in _RULE_NONTECHNICAL_TYPES:
+            findings[pid] = {"rule": codes["nontechnical"], "reason": (
+                f'{codes["nontechnical"]} (rule): record type is "{paper.get("docType")}".')}
+    return findings
+
+
+def _agent_paper_view(paper):
+    return {k: paper.get(k) for k in ("title", "abstract", "authors", "year", "journal", "source", "doi", "url")}
+
+
+def _agent_job_key(run_id, search_id):
+    return f"{search_id or 'adhoc'}:{run_id}"
+
+
+def _agent_job_status(run_id, search_id):
+    with _AGENT_JOBS_LOCK:
+        job = _AGENT_JOBS.get(_agent_job_key(run_id, search_id))
+        if not job:
+            return None
+        status = {k: v for k, v in job.items() if k != "cancel"}
+        status["errors"] = list(job["errors"])
+        status["cancelRequested"] = job["cancel"]
+        return status
+
+
+def _agent_job_running(run_id, search_id):
+    with _AGENT_JOBS_LOCK:
+        job = _AGENT_JOBS.get(_agent_job_key(run_id, search_id))
+        return bool(job and job["state"] == "running")
+
+
+def _wilson_interval(successes, n, z=1.96):
+    """95% Wilson score interval for a proportion; None when n is 0."""
+    if not n:
+        return None
+    p = successes / n
+    denom = 1 + z * z / n
+    centre = (p + z * z / (2 * n)) / denom
+    half = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / denom
+    return [round(max(0.0, centre - half), 4), round(min(1.0, centre + half), 4)]
+
+
+def _agent_outcome(a, b):
+    """What the pair's decisions do: final exclusion, final inclusion, or a human decision."""
+    if a == b == "exclude":
+        return "excluded"
+    if a == b == "include":
+        return "included"
+    return "human"
+
+
+def _agent_calibration_metrics(cal, papers):
+    """Compare the agents with the human's blind labels on the calibration sample.
+
+    A paper is relevant when the human included it or marked it unsure. The
+    pair loses a relevant paper only when both agents exclude it, so recall
+    is the share of relevant papers that still reach a human.
+    """
+    human, agents = cal.get("human") or {}, cal.get("agents") or {}
+    rows = []
+    for pid in cal.get("sample") or []:
+        h = (human.get(pid) or {}).get("decision")
+        ra, rb = (agents.get(pid) or {}).get("A"), (agents.get(pid) or {}).get("B")
+        if h and ra and rb:
+            rows.append({"pid": pid, "human": h, "A": ra, "B": rb,
+                         "outcome": _agent_outcome(ra["decision"], rb["decision"])})
+    n = len(rows)
+    if not n:
+        return None
+    relevant = [r for r in rows if r["human"] in ("include", "unsure")]
+    irrelevant = [r for r in rows if r["human"] == "exclude"]
+    misses = [r for r in relevant if r["outcome"] == "excluded"]
+    kept = len(relevant) - len(misses)
+    outcomes = Counter(r["outcome"] for r in rows)
+    auto_included = [r for r in rows if r["outcome"] == "included"]
+
+    def share(k, total):
+        return round(k / total, 4) if total else None
+
+    def own(review):
+        # The agent's own answer, before Agent C or the re-check changed it.
+        return review.get("initialDecision") or review["decision"]
+
+    per_agent = {}
+    for agent in _AGENT_IDS:
+        per_agent[agent] = {
+            "recall": share(sum(1 for r in relevant if own(r[agent]) != "exclude"), len(relevant)),
+            "specificity": share(sum(1 for r in irrelevant if own(r[agent]) == "exclude"), len(irrelevant)),
+            "agreement": share(sum(1 for r in rows if own(r[agent]) == r["human"]), n),
+        }
+    target = cal.get("target", _AGENT_TARGET_DEFAULT)
+    recall = share(kept, len(relevant))
+    shadow = _agent_shadow_metrics([((r["A"].get("shadowVote") or {}).get("decision"), r["human"])
+                                    for r in rows if r["A"].get("shadowVote")])
+    return {
+        "n": n, "relevant": len(relevant), "missed": len(misses),
+        "recall": recall, "recallCI": _wilson_interval(kept, len(relevant)),
+        "target": target, "meetsTarget": None if recall is None else recall >= target,
+        "autoExcluded": outcomes["excluded"], "autoIncluded": outcomes["included"], "toHuman": outcomes["human"],
+        "autoIncludePrecision": share(sum(1 for r in auto_included if r["human"] != "exclude"), len(auto_included)),
+        "agentAgreement": share(sum(1 for r in rows if r["A"]["decision"] == r["B"]["decision"]), n),
+        "perAgent": per_agent,
+        "conflictVotes": shadow,
+        "misses": [{"paperId": r["pid"], "title": (papers.get(r["pid"]) or {}).get("title", r["pid"]),
+                    "human": r["human"],
+                    "A": {k: r["A"].get(k) for k in ("decision", "reason", "confidence")},
+                    "B": {k: r["B"].get(k) for k in ("decision", "reason", "confidence")}} for r in misses],
+    }
+
+
+def _agent_calibration_view(run, papers):
+    cal = (run.get("agentScreening") or {}).get("calibration")
+    if not cal:
+        return None
+    sample = cal.get("sample") or []
+    human, agents = cal.get("human") or {}, cal.get("agents") or {}
+    labelled = sum(1 for pid in sample if pid in human)
+    agents_done = sum(1 for pid in sample if all(a in (agents.get(pid) or {}) for a in _AGENT_IDS))
+    complete = labelled == len(sample) and agents_done == len(sample)
+    return {
+        "size": len(sample), "seed": cal.get("seed"), "target": cal.get("target", _AGENT_TARGET_DEFAULT),
+        "createdAt": cal.get("createdAt"), "labelled": labelled, "agentsDone": agents_done,
+        "locked": bool(agents), "config": cal.get("config"),
+        # The agents' answers stay hidden until the human has labelled every
+        # paper, so the human labels cannot be anchored on them.
+        "sample": [{"paperId": pid, "paper": _agent_paper_view(papers.get(pid) or {}),
+                    "human": (human.get(pid) or {}).get("decision")} for pid in sample],
+        "metrics": _agent_calibration_metrics(cal, papers) if complete else None,
+    }
+
+
+def _agent_stage_summary(run):
+    stage = _dual_stage(run, "title-abstract")
+    if not stage:
+        return None
+    counts = Counter()
+    shadow_pairs = []
+    candidates = [row for row in _dual_candidates(run, "title-abstract") if not row["ambiguous"]]
+    for row in candidates:
+        record = stage["records"].get(row["paperId"]) or {}
+        reviews = record.get("reviews") or {}
+        # What Agent C or the re-check did, whatever the human decided afterwards.
+        checks = [r["check"] for r in reviews.values() if r.get("check")]
+        if checks and len(reviews) == 2:
+            inclusion = checks[0].get("kind") == "inclusion"
+            if any(not _check_upheld(c) for c in checks):
+                counts["inclusionsNotUpheld" if inclusion else "notUpheld"] += 1
+            elif checks[0].get("by"):
+                counts["verifiedInclusions" if inclusion else "verified"] += 1
+        vote = (reviews.get("0") or {}).get("shadowVote")
+        if vote:
+            counts["shadowVotes"] += 1
+            adjudication = record.get("adjudication") or {}
+            if adjudication and not adjudication.get("audit"):
+                shadow_pairs.append((vote.get("decision"), adjudication.get("decision")))
+        if record.get("adjudication"):
+            counts["auditReversed" if record["adjudication"].get("audit") else "adjudicated"] += 1
+        elif len(reviews) < 2:
+            counts["pending"] += 1
+        elif reviews["0"]["decision"] == reviews["1"]["decision"] != "unsure":
+            counts["agreed_" + reviews["0"]["decision"]] += 1
+            if reviews["0"].get("rule"):
+                counts["rule"] += 1
+        else:
+            counts["conflicts"] += 1
+    return {"agents": stage.get("agents"), "reviewers": stage["reviewers"], "total": len(candidates),
+            "pending": counts["pending"], "agreedInclude": counts["agreed_include"],
+            "agreedExclude": counts["agreed_exclude"], "conflicts": counts["conflicts"],
+            "adjudicated": counts["adjudicated"], "auditReversed": counts["auditReversed"],
+            "ruleExcluded": counts["rule"], "verifiedExclusions": counts["verified"],
+            "exclusionsNotUpheld": counts["notUpheld"], "verifiedInclusions": counts["verifiedInclusions"],
+            "inclusionsNotUpheld": counts["inclusionsNotUpheld"],
+            "conflictVotes": counts["shadowVotes"], "conflictVotesVsYou": _agent_shadow_metrics(shadow_pairs),
+            "agreement": _dual_agreement(stage), "codeConflicts": len(_dual_code_conflicts(stage))}
+
+
+def _agent_report(run):
+    """What PRISMA item 8 needs about agent screening of a run; None without it."""
+    stage = _dual_stage(run, "title-abstract")
+    if not stage or not stage.get("agents"):
+        return None
+    papers = {row["paperId"]: row["paper"] for row in _dual_candidates(run, "title-abstract")}
+    calibration = _agent_calibration_view(run, papers)
+    metrics = dict(calibration["metrics"]) if calibration and calibration["metrics"] else None
+    if metrics:
+        metrics.pop("misses", None)
+    audit = _agent_audit_view(run, papers)
+    audit_metrics = dict(audit["metrics"]) if audit and audit.get("metrics") else None
+    if audit_metrics:
+        audit_metrics.pop("foundPapers", None)
+    return {"agents": stage["agents"], "summary": _agent_stage_summary(run), "calibration": metrics,
+            "method": (stage.get("prompts") or {}).get("method"),
+            "examples": len(_EXAMPLE_RE.findall(str((stage.get("prompts") or {}).get("A") or ""))),
+            "calibrationMatches": bool(calibration and calibration.get("config") == stage["agents"]),
+            "audit": audit_metrics,
+            "auditInProgress": bool(audit and audit.get("exists") and not audit.get("metrics"))}
+
+
+def _agent_save_run(target, run):
+    path, _, history, index = target
+    if history is not None:
+        history[index] = run
+    _write_json_atomic(path, history if history is not None else run)
+
+
+@app.route("/agent-screening")
+def agent_screening_page():
+    return render_template("agent_screening.html")
+
+
+@app.route("/api/results/run/adhoc/<run_id>/agents", methods=["GET"])
+@app.route("/api/results/run/saved/<search_id>/<run_id>/agents", methods=["GET"])
+def get_agent_screening(run_id, search_id=None):
+    if not _UUID_RE.fullmatch(run_id) or (search_id and not _UUID_RE.fullmatch(search_id)):
+        return jsonify({"error": "Invalid run or search ID"}), 400
+    cfg = _load_ai_config()
+    with _data_io_lock:
+        target, error, status = _checklist_target(run_id, search_id)
+        if error:
+            return jsonify({"error": error}), status
+        run = target[1]
+        candidates = _dual_candidates(run, "title-abstract")
+        papers = {row["paperId"]: row["paper"] for row in candidates}
+        stage = _dual_stage(run, "title-abstract")
+        _, digest = _agent_prompts(run, verifier=_agent_specs(cfg).get(_AGENT_VERIFIER))
+        protocol = _load_protocol()
+        # Without a verifier, a joint exclusion is re-checked only under a criterion whose own line
+        # carries an exception; the page lists them so a misplaced exception shows before the run.
+        exclusion_codes = _protocol_code_order(protocol)
+        rechecked = _criteria_with_exceptions(protocol.get("exclusionCriteria"))
+        return jsonify({
+            "exclusionCodes": exclusion_codes,
+            "checkCriteria": [c for c in exclusion_codes if c in rechecked] + sorted(rechecked - set(exclusion_codes)),
+            "rulings": len(_RULING_RE.findall(str(protocol.get("screeningRulings") or ""))),
+            "rulingsFromThisRun": _rulings_from_run(protocol, run_id),
+            "examples": len(_EXAMPLE_RE.findall(str(protocol.get("screeningExamples") or ""))),
+            "examplesFromThisRun": _examples_in_run(protocol, run),
+            "query": run.get("query", ""),
+            "agents": _agent_specs(cfg),
+            "candidates": sum(1 for row in candidates if not row["ambiguous"]),
+            "ambiguous": sum(1 for row in candidates if row["ambiguous"]),
+            "singleDecisions": 0 if stage else len(run.get("screeningDecisions") or {}),
+            "humanTwoReviewer": bool(stage and not stage.get("agents")),
+            "stage": _agent_stage_summary(run) if stage and stage.get("agents") else None,
+            "calibration": _agent_calibration_view(run, papers),
+            "audit": _agent_audit_view(run, papers),
+            "promptHash": digest,
+            "job": _agent_job_status(run_id, search_id),
+        })
+
+
+@app.route("/api/results/run/adhoc/<run_id>/agents/calibration", methods=["POST"])
+@app.route("/api/results/run/saved/<search_id>/<run_id>/agents/calibration", methods=["POST"])
+def update_agent_calibration(run_id, search_id=None):
+    """Calibration actions: sample (create), extend, label (human, blind), target, reset."""
+    if not _UUID_RE.fullmatch(run_id) or (search_id and not _UUID_RE.fullmatch(search_id)):
+        return jsonify({"error": "Invalid run or search ID"}), 400
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify({"error": "Invalid calibration request"}), 400
+    action = body.get("action")
+    if action not in ("sample", "extend", "label", "target", "reset"):
+        return jsonify({"error": "Unknown calibration action"}), 400
+    if action in ("sample", "extend", "reset") and _agent_job_running(run_id, search_id):
+        return jsonify({"error": "Wait for the agents to finish or cancel them first."}), 409
+    with _data_io_lock:
+        target, error, status = _checklist_target(run_id, search_id)
+        if error:
+            return jsonify({"error": error}), status
+        run = target[1]
+        state = run.setdefault("agentScreening", {})
+        cal = state.get("calibration")
+        if action == "sample":
+            if cal:
+                return jsonify({"error": "A calibration sample already exists. Reset it to draw a new one."}), 409
+            ids = sorted(row["paperId"] for row in _dual_candidates(run, "title-abstract") if not row["ambiguous"])
+            if not ids:
+                return jsonify({"error": "This run has no papers to screen."}), 409
+            size = max(10, min(1000, _to_int(body.get("size"), _AGENT_SAMPLE_DEFAULT)))
+            seed = _to_int(body.get("seed"), None)
+            if seed is None:
+                seed = random.SystemRandom().randrange(1, 2 ** 31)
+            state["calibration"] = {
+                "seed": seed, "sample": random.Random(seed).sample(ids, min(size, len(ids))),
+                "human": {}, "agents": {}, "target": _AGENT_TARGET_DEFAULT,
+                "createdAt": datetime.now(timezone.utc).replace(tzinfo=None).isoformat() + "Z",
+            }
+        elif not cal:
+            return jsonify({"error": "Create a calibration sample first."}), 409
+        elif action == "extend":
+            # More random papers, keeping every label and agent answer so far.
+            in_sample = set(cal["sample"])
+            pool = sorted(row["paperId"] for row in _dual_candidates(run, "title-abstract")
+                          if not row["ambiguous"] and row["paperId"] not in in_sample)
+            if not pool:
+                return jsonify({"error": "Every paper of this run is already in the sample."}), 409
+            seed = random.SystemRandom().randrange(1, 2 ** 31)
+            added = random.Random(seed).sample(pool, max(1, min(len(pool), _to_int(body.get("size"), 100))))
+            cal["sample"].extend(added)
+            cal.setdefault("extensions", []).append(
+                {"seed": seed, "added": len(added),
+                 "at": datetime.now(timezone.utc).replace(tzinfo=None).isoformat() + "Z"})
+        elif action == "label":
+            pid, decision = body.get("paperId"), body.get("decision")
+            if pid not in cal["sample"] or decision not in ("include", "exclude", "unsure"):
+                return jsonify({"error": "Invalid paper or decision."}), 400
+            if pid in (cal.get("agents") or {}):
+                return jsonify({"error": "The agents have already screened this paper, so your label is "
+                                         "locked. Reset the calibration to label it again."}), 409
+            cal["human"][pid] = {"decision": decision,
+                                 "timestamp": datetime.now(timezone.utc).replace(tzinfo=None).isoformat() + "Z"}
+        elif action == "target":
+            value = body.get("target")
+            if not isinstance(value, (int, float)) or not 0.5 <= value <= 1:
+                return jsonify({"error": "The target recall must be between 0.5 and 1."}), 400
+            cal["target"] = round(float(value), 4)
+        else:
+            state.pop("calibration", None)
+        _agent_save_run(target, run)
+    return get_agent_screening(run_id, search_id)
+
+
+@app.route("/api/results/run/adhoc/<run_id>/agents/run", methods=["POST"])
+@app.route("/api/results/run/saved/<search_id>/<run_id>/agents/run", methods=["POST"])
+def start_agent_screening(run_id, search_id=None):
+    """Start the agents on the calibration sample or on every paper of the run.
+
+    Already screened papers are skipped, so starting again resumes.
+    """
+    if not _UUID_RE.fullmatch(run_id) or (search_id and not _UUID_RE.fullmatch(search_id)):
+        return jsonify({"error": "Invalid run or search ID"}), 400
+    body = request.get_json(silent=True) or {}
+    scope = body.get("scope")
+    if scope not in ("calibration", "full"):
+        return jsonify({"error": "Choose the calibration sample or the full run."}), 400
+    if _agent_job_running(run_id, search_id):
+        return jsonify({"error": "The agents are already running for this run."}), 409
+    try:
+        cfg = _load_ai_config()
+        specs = _agent_specs(cfg)
+        cfgs = {a: _agent_cfg(a, cfg) for a in _AGENT_IDS + (_AGENT_VERIFIER,) if a in specs}
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    with _data_io_lock:
+        target, error, status = _checklist_target(run_id, search_id)
+        if error:
+            return jsonify({"error": error}), status
+        run = target[1]
+        protocol = _load_protocol()
+        prompts, digest = _agent_prompts(run, protocol, verifier=specs.get(_AGENT_VERIFIER))
+        snapshot = _agent_snapshot(cfgs, digest)
+        candidates = _dual_candidates(run, "title-abstract")
+        papers = {row["paperId"]: row["paper"] for row in candidates if not row["ambiguous"]}
+        rules = _agent_rule_findings(papers, _agent_rule_codes(protocol.get("exclusionCriteria")))
+        if scope == "calibration":
+            cal = (run.get("agentScreening") or {}).get("calibration")
+            if not cal:
+                return jsonify({"error": "Create a calibration sample first."}), 409
+            if any(pid not in cal["human"] for pid in cal["sample"]):
+                return jsonify({"error": "Screen every paper of the sample yourself first, without the agents."}), 409
+            if cal.get("agents") and cal.get("config") != snapshot:
+                return jsonify({"error": "The agents, protocol or criteria changed since this calibration ran. "
+                                         "Reset the calibration to measure the new set-up."}), 409
+            cal["config"] = snapshot
+            cal["prompts"] = prompts  # same hash means same text, so this only fills it in
+            done = cal.get("agents") or {}
+            todo = [(pid, [a for a in _AGENT_IDS if a not in (done.get(pid) or {})]) for pid in cal["sample"]]
+        else:
+            stage = _dual_stage(run, "title-abstract")
+            if stage and not stage.get("agents"):
+                return jsonify({"error": "Two-reviewer screening with human reviewers is already enabled "
+                                         "for this run."}), 409
+            if not stage:
+                if run.get("screeningDecisions"):
+                    return jsonify({"error": "This run already has title & abstract decisions. Agent screening "
+                                             "needs a run without decisions: run the search again."}), 409
+                stage = {"version": 0, "records": {}, "history": [], "agents": snapshot, "prompts": prompts,
+                         "reviewers": [f"Agent A ({cfgs['A']['model']})", f"Agent B ({cfgs['B']['model']})"]}
+                run.setdefault("dualScreening", {})["title-abstract"] = stage
+            elif stage["agents"] != snapshot:
+                return jsonify({"error": "The agents, protocol or criteria changed since agent screening of "
+                                         "this run started. Restore them to finish, or run the search again "
+                                         "for a fresh screening."}), 409
+            stage.setdefault("prompts", prompts)
+            todo = []
+            for pid in papers:
+                reviews = (stage["records"].get(pid) or {}).get("reviews") or {}
+                todo.append((pid, [a for i, a in enumerate(_AGENT_IDS) if str(i) not in reviews]))
+        todo = [(pid, needed) for pid, needed in todo if needed and pid in papers]
+        _agent_save_run(target, run)
+    job = {"scope": scope, "state": "running", "total": len(todo), "done": 0, "errorCount": 0,
+           "errors": [], "message": "", "cancel": False,
+           "startedAt": datetime.now(timezone.utc).replace(tzinfo=None).isoformat() + "Z", "finishedAt": None}
+    with _AGENT_JOBS_LOCK:
+        existing = _AGENT_JOBS.get(_agent_job_key(run_id, search_id))
+        if existing and existing["state"] == "running":
+            return jsonify({"error": "The agents are already running for this run."}), 409
+        _AGENT_JOBS[_agent_job_key(run_id, search_id)] = job
+    _agent_spawn(_agent_job_run, job, run_id, search_id, scope, todo,
+                 {pid: papers[pid] for pid, _ in todo}, cfgs, prompts, snapshot,
+                 {pid: rules[pid] for pid, _ in todo if pid in rules})
+    return jsonify({"ok": True, "job": _agent_job_status(run_id, search_id)})
+
+
+@app.route("/api/results/run/adhoc/<run_id>/agents/cancel", methods=["POST"])
+@app.route("/api/results/run/saved/<search_id>/<run_id>/agents/cancel", methods=["POST"])
+def cancel_agent_screening(run_id, search_id=None):
+    if not _UUID_RE.fullmatch(run_id) or (search_id and not _UUID_RE.fullmatch(search_id)):
+        return jsonify({"error": "Invalid run or search ID"}), 400
+    with _AGENT_JOBS_LOCK:
+        job = _AGENT_JOBS.get(_agent_job_key(run_id, search_id))
+        if not job or job["state"] != "running":
+            return jsonify({"error": "The agents are not running."}), 409
+        job["cancel"] = True
+    return jsonify({"ok": True})
+
+
+# --- Agent screening: audit of the papers both agents excluded ---
+# Papers both agents exclude never reach a human. After the full run, the
+# human screens a random sample of them blind; any paper judged relevant or
+# unsure is reversed and goes on to full text. An exact one-sided 95%
+# hypergeometric bound turns the audit into a statement about all the
+# agents' joint exclusions, and about the part nobody audited.
+
+_AGENT_AUDIT_DEFAULT = 300
+
+
+def _hypergeom_upper_count(found, n, population, alpha=0.05):
+    """Exact one-sided upper confidence bound on how many of `population`
+    papers are relevant, after `found` relevant ones turned up in a simple
+    random sample of `n` drawn without replacement (hypergeometric).
+
+    With nothing found it is close to 3/n of the population ("rule of
+    three"); when the whole population was audited it equals `found`.
+    """
+    if not n or n > population:
+        return None
+
+    def log_comb(a, b):
+        return math.lgamma(a + 1) - math.lgamma(b + 1) - math.lgamma(a - b + 1)
+
+    total = log_comb(population, n)
+
+    def p_at_most_found(k):  # P(X <= found) when k of the population are relevant
+        low = max(0, n - (population - k))
+        return sum(math.exp(log_comb(k, x) + log_comb(population - k, n - x) - total)
+                   for x in range(low, min(found, k) + 1))
+
+    best = found
+    # P(X <= found) falls as k grows, so stop at the first k it rules out.
+    for k in range(found + 1, population - (n - found) + 1):
+        if p_at_most_found(k) <= alpha:
+            break
+        best = k
+    return best
+
+
+def _agent_joint_exclusions(run, stage):
+    """Papers both agents excluded: the population the audit samples from."""
+    out = []
+    for row in _dual_candidates(run, "title-abstract"):
+        if row["ambiguous"]:
+            continue
+        reviews = (stage["records"].get(row["paperId"]) or {}).get("reviews") or {}
+        if (len(reviews) == 2 and reviews["0"]["decision"] == reviews["1"]["decision"] == "exclude"
+                and not reviews["0"].get("rule")):
+            out.append(row["paperId"])
+    return out
+
+
+def _agent_audit_apply(run, stage, pid, decision, timestamp):
+    """The human's audit decision overrides the agents' joint exclusion.
+
+    Relevant or unsure sends the paper on to full text (the conservative
+    reading of unsure); exclude confirms the agents and removes any earlier
+    reversal of this paper.
+    """
+    record = stage["records"].setdefault(pid, {"reviews": {}, "adjudication": None})
+    if decision in ("include", "unsure"):
+        judged = "relevant" if decision == "include" else "possibly relevant (unsure)"
+        record["adjudication"] = {
+            "decision": "include", "timestamp": timestamp, "adjudicator": "Audit (human reviewer)", "audit": True,
+            "reason": f"Audit: the reviewer judged this paper {judged} after both agents excluded it.",
+        }
+        stage["history"].append({"paperId": pid, "action": "audit", **record["adjudication"]})
+    else:
+        if (record.get("adjudication") or {}).get("audit"):
+            record["adjudication"] = None
+        stage["history"].append({"paperId": pid, "action": "audit", "decision": "exclude", "timestamp": timestamp,
+                                 "reason": "Audit confirmed the agents' exclusion."})
+    _dual_sync_decision(run, "title-abstract", stage, pid, timestamp)
+
+
+def _agent_audit_reuse_calibration(run, stage, audit, pids, timestamp):
+    """Carry the human's blind calibration label over to the same paper in the
+    audit, so it is not screened twice (and cannot be judged two ways)."""
+    labels = (((run.get("agentScreening") or {}).get("calibration") or {}).get("human")) or {}
+    for pid in pids:
+        label = labels.get(pid)
+        if label and pid not in audit["human"]:
+            audit["human"][pid] = {"decision": label["decision"], "timestamp": timestamp, "source": "calibration"}
+            _agent_audit_apply(run, stage, pid, label["decision"], timestamp)
+
+
+def _agent_audit_metrics(audit, papers, stage):
+    human = audit.get("human") or {}
+    labelled = [pid for pid in audit["sample"] if pid in human]
+    n = len(labelled)
+    if not n:
+        return None
+    found = [pid for pid in labelled if human[pid]["decision"] in ("include", "unsure")]
+    population = audit["population"]
+    max_relevant = _hypergeom_upper_count(len(found), n, population)
+    upper = round(max_relevant / population, 5)
+
+    def reasons(pid):
+        reviews = (stage["records"].get(pid) or {}).get("reviews") or {}
+        return {a: (reviews.get(str(i)) or {}).get("reason", "") for i, a in enumerate(_AGENT_IDS)}
+
+    # The papers found are already reversed, so what remains uncertain is the
+    # part of the joint exclusions nobody audited.
+    unaudited = max(0, population - n)
+    return {
+        "n": n, "found": len(found), "population": population, "rate": round(len(found) / n, 5),
+        "upper": upper, "unaudited": unaudited,
+        "estimatedRemaining": round(len(found) / n * unaudited),
+        "maxRemaining": max_relevant - len(found),
+        "foundPapers": [{"paperId": pid, "title": (papers.get(pid) or {}).get("title", pid),
+                         "human": human[pid]["decision"], "reasons": reasons(pid)} for pid in found],
+    }
+
+
+def _agent_audit_view(run, papers):
+    stage = _dual_stage(run, "title-abstract")
+    if not stage or not stage.get("agents"):
+        return None
+    audit = (run.get("agentScreening") or {}).get("audit")
+    if not audit:
+        return {"exists": False, "population": len(_agent_joint_exclusions(run, stage)),
+                "defaultSize": _AGENT_AUDIT_DEFAULT}
+    human = audit.get("human") or {}
+    labelled = sum(1 for pid in audit["sample"] if pid in human)
+    complete = labelled == len(audit["sample"])
+    return {
+        "exists": True, "size": len(audit["sample"]), "seed": audit.get("seed"), "population": audit["population"],
+        "createdAt": audit.get("createdAt"), "labelled": labelled,
+        "reusedFromCalibration": sum(1 for pid in audit["sample"]
+                                     if (human.get(pid) or {}).get("source") == "calibration"),
+        # Blind like the calibration: the agents' reasons appear only in the
+        # results, once every sampled paper has a human decision.
+        "sample": [{"paperId": pid, "paper": _agent_paper_view(papers.get(pid) or {}),
+                    "human": (human.get(pid) or {}).get("decision")} for pid in audit["sample"]],
+        "metrics": _agent_audit_metrics(audit, papers, stage) if complete else None,
+    }
+
+
+@app.route("/api/results/run/adhoc/<run_id>/agents/audit", methods=["POST"])
+@app.route("/api/results/run/saved/<search_id>/<run_id>/agents/audit", methods=["POST"])
+def update_agent_audit(run_id, search_id=None):
+    """Audit actions: sample (draw from the joint exclusions), extend, label (human), reset."""
+    if not _UUID_RE.fullmatch(run_id) or (search_id and not _UUID_RE.fullmatch(search_id)):
+        return jsonify({"error": "Invalid run or search ID"}), 400
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict) or body.get("action") not in ("sample", "extend", "label", "reset"):
+        return jsonify({"error": "Invalid audit request"}), 400
+    action = body["action"]
+    if _agent_job_running(run_id, search_id):
+        return jsonify({"error": "Wait for the agents to finish or cancel them first."}), 409
+    with _data_io_lock:
+        target, error, status = _checklist_target(run_id, search_id)
+        if error:
+            return jsonify({"error": error}), status
+        run = target[1]
+        stage = _dual_stage(run, "title-abstract")
+        if not stage or not stage.get("agents"):
+            return jsonify({"error": "Run the agents on all papers first."}), 409
+        state = run.setdefault("agentScreening", {})
+        audit = state.get("audit")
+        timestamp = datetime.now(timezone.utc).replace(tzinfo=None).isoformat() + "Z"
+        if action == "sample":
+            if audit:
+                return jsonify({"error": "An audit sample already exists. Reset it to draw a new one."}), 409
+            if _agent_stage_summary(run)["pending"]:
+                return jsonify({"error": "Audit the exclusions once the agents have screened every paper."}), 409
+            population = sorted(_agent_joint_exclusions(run, stage))
+            if not population:
+                return jsonify({"error": "The agents excluded no paper together, so there is nothing to audit."}), 409
+            size = max(1, min(len(population), _to_int(body.get("size"), _AGENT_AUDIT_DEFAULT)))
+            seed = _to_int(body.get("seed"), None)
+            if seed is None:
+                seed = random.SystemRandom().randrange(1, 2 ** 31)
+            state["audit"] = {"seed": seed, "sample": random.Random(seed).sample(population, size),
+                              "population": len(population), "human": {}, "createdAt": timestamp}
+            _agent_audit_reuse_calibration(run, stage, state["audit"], state["audit"]["sample"], timestamp)
+        elif not audit:
+            return jsonify({"error": "Draw an audit sample first."}), 409
+        elif action == "extend":
+            # More random exclusions from the same population, keeping your decisions so far.
+            in_sample = set(audit["sample"])
+            pool = sorted(pid for pid in _agent_joint_exclusions(run, stage) if pid not in in_sample)
+            if not pool:
+                return jsonify({"error": "You have audited every paper both agents excluded."}), 409
+            seed = random.SystemRandom().randrange(1, 2 ** 31)
+            added = random.Random(seed).sample(pool, max(1, min(len(pool), _to_int(body.get("size"), 100))))
+            audit["sample"].extend(added)
+            audit.setdefault("extensions", []).append({"seed": seed, "added": len(added), "at": timestamp})
+            _agent_audit_reuse_calibration(run, stage, audit, added, timestamp)
+        elif action == "label":
+            pid, decision = body.get("paperId"), body.get("decision")
+            if pid not in audit["sample"] or decision not in ("include", "exclude", "unsure"):
+                return jsonify({"error": "Invalid paper or decision."}), 400
+            audit["human"][pid] = {"decision": decision, "timestamp": timestamp}
+            _agent_audit_apply(run, stage, pid, decision, timestamp)
+        else:
+            # Undo every reversal the audit made, then forget the audit.
+            for pid in audit["sample"]:
+                record = stage["records"].get(pid) or {}
+                if (record.get("adjudication") or {}).get("audit"):
+                    record["adjudication"] = None
+                    stage["history"].append({"paperId": pid, "action": "audit-reset", "timestamp": timestamp})
+                    _dual_sync_decision(run, "title-abstract", stage, pid, timestamp)
+            state.pop("audit", None)
+        _agent_save_run(target, run)
+    return get_agent_screening(run_id, search_id)
+
+
+def _agent_prompts_markdown(stage, cal):
+    """Exact prompts sent to the agents, for the replication package."""
+    lines = [
+        "# AI agent screening: prompts",
+        "",
+        f"Exported by Review Sentinel Prime {RSP_VERSION}. Each paper was sent to each agent as one request: "
+        "the agent's system prompt below, then one user message with the paper:",
+        "",
+        "    Title: <title>",
+        "    Year: <year>",
+        "    Venue: <venue>",
+        "    Abstract: <abstract>",
+        "",
+        'Each agent answered with JSON: {"decision": "include" | "exclude" | "unsure", "reason": "...", '
+        '"confidence": 0-100}. Agent B never saw agent A\'s answer.',
+        "",
+        f'From method `{_AGENT_METHOD}` on, each agent instead reported on the criteria (inclusion met / not met / '
+        'unclear; each exclusion criterion that may apply, with words quoted from the paper and whether its '
+        'exception applies), and Review Sentinel Prime derived the decision: exclude only on a met criterion '
+        'with quoted evidence and no exception; include only with the inclusion criteria met and nothing in '
+        'doubt; anything else "unsure". From method `criteria-v3` on, an agent\'s "unsure" counts as include '
+        '(an uncertain record goes on to full text), so two agents that include or are unsure form a joint '
+        'inclusion; "unsure" next to an exclusion is a conflict for the human. From method `criteria-v4` on, '
+        'the agents also saw each record\'s keywords, and the protocol\'s worked examples (E1, E2, ...: papers '
+        'the reviewer had decided, with the criterion and note) were part of their instructions. When both agents excluded a paper under a criterion that has an '
+        'exception (listed below), each agent re-checked its own exclusion with reasoning switched on, using the '
+        're-check prompt; an exclusion not upheld became "unsure".',
+    ]
+
+    def section(title, snapshot, prompts):
+        out = ["", f"## {title}", ""]
+        for agent in _AGENT_IDS:
+            spec = (snapshot or {}).get(agent) or {}
+            out.append(f"- Agent {agent}: model `{spec.get('model', '?')}` (service `{spec.get('vendor', '?')}`)")
+        out.append(f"- Prompt hash: `{(snapshot or {}).get('promptHash', '?')}`")
+        if not prompts:
+            out += ["", "The prompt text was not recorded for this screening (it predates prompt recording); "
+                        "the hash above identifies it."]
+            return out
+        for agent in _AGENT_IDS:
+            out += ["", f"### Agent {agent} system prompt", "", "```text", prompts.get(agent, ""), "```"]
+        if prompts.get("check"):
+            out += ["", f"- Method: `{prompts.get('method', '?')}`",
+                    f"- Re-checked criteria: {prompts.get('checkCriteria') or 'none'}",
+                    "", "### Re-check system prompt (both agents, reasoning on)", "", "```text",
+                    prompts["check"], "```"]
+        return out
+
+    if stage:
+        lines += section("Full screening", stage.get("agents"), stage.get("prompts"))
+    if cal and cal.get("config"):
+        same = bool(stage) and (cal.get("config") or {}).get("promptHash") == (stage.get("agents") or {}).get("promptHash")
+        if same:
+            lines += ["", "## Calibration", "", "The calibration used the same prompts as the full screening."]
+        else:
+            lines += section("Calibration", cal.get("config"), cal.get("prompts"))
+    return "\n".join(lines) + "\n"
+
+
+def _agent_csv(rows, fields):
+    buf = io.StringIO()
+    writer = csv.DictWriter(buf, fieldnames=fields, extrasaction="ignore")
+    writer.writeheader()
+    writer.writerows(_csv_safe_row(row) for row in rows)
+    return buf.getvalue()
+
+
+def _agent_export_files(run):
+    """Replication-package files for agent screening; empty when it was not used.
+
+    The record holds what a reader needs to check or repeat the screening:
+    the agents and exact prompts, every calibration and audit sample with
+    the seed that drew it, the human labels, and the agents' answers.
+    """
+    stage = _dual_stage(run, "title-abstract")
+    stage = stage if stage and stage.get("agents") else None
+    state = run.get("agentScreening") or {}
+    cal, audit = state.get("calibration"), state.get("audit")
+    if not stage and not cal:
+        return {}
+    papers = {row["paperId"]: row["paper"] for row in _dual_candidates(run, "title-abstract")}
+    files = {}
+    record = {
+        "agents": stage["agents"] if stage else None,
+        "reviewers": stage["reviewers"] if stage else None,
+        "summary": _agent_stage_summary(run) if stage else None,
+        "prompts": stage.get("prompts") if stage else None,
+        "perPaperMessage": "Title: <title>\nYear: <year>\nVenue: <venue>\nAbstract: <abstract>",
+        "calibration": None, "audit": None,
+    }
+    if cal:
+        view = _agent_calibration_view(run, papers)
+        record["calibration"] = dict({k: cal.get(k) for k in ("seed", "createdAt", "extensions", "target", "config",
+                                                                "prompts", "sample", "human", "agents")},
+                                     metrics=view["metrics"])
+        rows = []
+        for pid in cal.get("sample") or []:
+            paper = papers.get(pid) or {}
+            answers = (cal.get("agents") or {}).get(pid) or {}
+            a, b = answers.get("A") or {}, answers.get("B") or {}
+            rows.append({"paper_id": pid, "title": paper.get("title", ""), "doi": paper.get("doi", ""),
+                         "your_decision": ((cal.get("human") or {}).get(pid) or {}).get("decision", ""),
+                         "agent_a_decision": a.get("decision", ""), "agent_a_confidence": a.get("confidence", ""),
+                         "agent_a_reason": a.get("reason", ""),
+                         "agent_b_decision": b.get("decision", ""), "agent_b_confidence": b.get("confidence", ""),
+                         "agent_b_reason": b.get("reason", ""),
+                         "agent_c_conflict_vote": (a.get("shadowVote") or {}).get("decision") or "",
+                         "pair_outcome": _agent_outcome(a.get("decision"), b.get("decision")) if a and b else ""})
+        files["02_data/agent_calibration.csv"] = _agent_csv(rows, [
+            "paper_id", "title", "doi", "your_decision", "agent_a_decision", "agent_a_confidence", "agent_a_reason",
+            "agent_b_decision", "agent_b_confidence", "agent_b_reason", "agent_c_conflict_vote", "pair_outcome"])
+    if audit and stage:
+        view = _agent_audit_view(run, papers)
+        record["audit"] = dict({k: audit.get(k) for k in ("seed", "createdAt", "extensions", "population",
+                                                           "sample", "human")}, metrics=view.get("metrics"))
+        rows = []
+        for pid in audit.get("sample") or []:
+            paper = papers.get(pid) or {}
+            reviews = (stage["records"].get(pid) or {}).get("reviews") or {}
+            decision = ((audit.get("human") or {}).get(pid) or {}).get("decision", "")
+            rows.append({"paper_id": pid, "title": paper.get("title", ""), "doi": paper.get("doi", ""),
+                         "your_decision": decision,
+                         "reversed_to_full_text": "yes" if decision in ("include", "unsure") else
+                                                  ("no" if decision else ""),
+                         "agent_a_reason": (reviews.get("0") or {}).get("reason", ""),
+                         "agent_b_reason": (reviews.get("1") or {}).get("reason", "")})
+        files["02_data/agent_audit.csv"] = _agent_csv(rows, [
+            "paper_id", "title", "doi", "your_decision", "reversed_to_full_text", "agent_a_reason", "agent_b_reason"])
+    files["02_data/agent_screening.json"] = json.dumps(record, indent=2, ensure_ascii=False)
+    files["03_protocol/agent_prompts.md"] = _agent_prompts_markdown(stage, cal)
+    return files
+
+
+def _agent_spawn(fn, *args):
+    """Run a job in the background (tests replace this to run it inline)."""
+    threading.Thread(target=fn, args=args, daemon=True).start()
+
+
+def _agent_job_run(job, run_id, search_id, scope, todo, papers, cfgs, prompts, snapshot, rules=None):
+    """Screen the queued papers with the agents that still owe a decision.
+
+    Results are saved in batches under the data lock, re-reading the run each
+    time so a human adjudicating at the same time is never overwritten.
+    """
+    workers = 1 if any(_agent_is_local(c) for c in cfgs.values()) else 4
+    digest = snapshot["promptHash"]
+    check_codes = {c for c in str(prompts.get("checkCriteria") or "").split(", ") if c}
+    pending = []
+
+    def screen(pid, needed):
+        out, errs = {}, []
+        if pid in (rules or {}):
+            finding = rules[pid]
+            return pid, {a: {"decision": "exclude", "reason": finding["reason"], "confidence": 100,
+                             "rule": finding["rule"]} for a in needed}, errs
+        for agent in needed:
+            if job["cancel"]:
+                return pid, {}, errs  # redo the whole paper on resume, so it gets the re-check too
+            try:
+                out[agent] = _agent_screen_paper(cfgs[agent], prompts[agent], papers[pid])
+            except Exception as exc:
+                errs.append(f"Agent {agent}: {_friendly_ai_error(exc, cfgs[agent])}")
+        out = {agent: _agent_unsure_as_include(result) for agent, result in out.items()}
+        # Only a paper both agents screened in this pass can be re-checked; a
+        # paper resumed after an error keeps the review saved before.
+        agreed = {r["decision"] for r in out.values()} if len(out) == len(_AGENT_IDS) else set()
+        if agreed in ({"exclude"}, {"include"}) and _AGENT_VERIFIER in cfgs:
+            if job["cancel"]:
+                return pid, {}, errs
+            check = _agent_verify(cfgs[_AGENT_VERIFIER], prompts[_AGENT_VERIFIER], papers[pid], agreed.pop())
+            out = {a: _agent_apply_check(out[a], check) for a in _AGENT_IDS}
+        elif agreed and _AGENT_VERIFIER in cfgs:
+            # A conflict (or both unsure): the human decides it. Agent C also
+            # votes, blind, but only so its vote can be compared with the
+            # human's decision later; it never decides anything.
+            if job["cancel"]:
+                return pid, {}, errs
+            first = _AGENT_IDS[0]
+            out[first] = dict(out[first], shadowVote=_agent_shadow_vote(cfgs[_AGENT_VERIFIER],
+                                                                       prompts[_AGENT_VERIFIER], papers[pid]))
+        elif len(out) == len(_AGENT_IDS) and _agent_needs_check(out, check_codes):
+            checked = {}
+            for agent in _AGENT_IDS:
+                if job["cancel"]:
+                    return pid, {}, errs
+                checked[agent] = _agent_apply_check(
+                    out[agent], _agent_check_exclusion(cfgs[agent], prompts["check"], papers[pid], out[agent]))
+            out = checked
+        return pid, out, errs
+
+    def flush():
+        if not pending:
+            return
+        batch = pending[:]
+        pending.clear()
+        timestamp = datetime.now(timezone.utc).replace(tzinfo=None).isoformat() + "Z"
+        with _data_io_lock:
+            target, error, _ = _checklist_target(run_id, search_id)
+            if error:
+                raise RuntimeError(error)
+            run = target[1]
+            if scope == "calibration":
+                cal = (run.get("agentScreening") or {}).get("calibration")
+                if not cal or cal.get("config") != snapshot:
+                    raise RuntimeError("The calibration was reset while the agents were running.")
+                store = cal.setdefault("agents", {})
+                for pid, out in batch:
+                    for agent, result in out.items():
+                        store.setdefault(pid, {})[agent] = _agent_review_entry(agent, cfgs[agent], result,
+                                                                               digest, timestamp)
+            else:
+                stage = _dual_stage(run, "title-abstract")
+                if not stage or stage.get("agents") != snapshot:
+                    raise RuntimeError("Agent screening of this run changed while the agents were running.")
+                for pid, out in batch:
+                    record = stage["records"].setdefault(pid, {"reviews": {}, "adjudication": None})
+                    for agent, result in out.items():
+                        index = str(_AGENT_IDS.index(agent))
+                        if index in record["reviews"]:
+                            continue
+                        entry = _agent_review_entry(agent, cfgs[agent], result, digest, timestamp)
+                        record["reviews"][index] = entry
+                        stage["history"].append({"paperId": pid, "action": "review",
+                                                 "reviewer": stage["reviewers"][int(index)], **entry})
+                    # The stage version is left alone: agents only add reviews
+                    # to papers that lack them, so an adjudicator working at
+                    # the same time does not have to reload after every batch.
+                    _dual_sync_decision(run, "title-abstract", stage, pid, timestamp)
+            _agent_save_run(target, run)
+
+    state, message = "done", ""
+    try:
+        queue = iter(todo)
+        last_flush = time.monotonic()
+        with ThreadPoolExecutor(max_workers=workers) as executor:
+            futures = set()
+
+            def submit_next():
+                if job["cancel"]:
+                    return
+                for pid, needed in queue:
+                    futures.add(executor.submit(screen, pid, needed))
+                    return
+
+            for _ in range(workers * 2):
+                submit_next()
+            while futures:
+                finished, _ = wait(futures, return_when=FIRST_COMPLETED)
+                for future in finished:
+                    futures.discard(future)
+                    pid, out, errs = future.result()
+                    if out:
+                        pending.append((pid, out))
+                    with _AGENT_JOBS_LOCK:
+                        job["done"] += 1
+                        if errs:
+                            job["errorCount"] += 1
+                            title = (papers.get(pid) or {}).get("title") or pid
+                            job["errors"] = (job["errors"] + [f"{title[:80]}: {e}" for e in errs])[-20:]
+                        # Every paper failing from the start means a set-up
+                        # problem (key, model, server), not bad luck.
+                        if job["errorCount"] >= 10 and job["errorCount"] == job["done"]:
+                            job["cancel"] = True
+                            message = ("Stopped: the first papers all failed. Check the agents' service, "
+                                       "key and model.")
+                    submit_next()
+                if len(pending) >= 20 or time.monotonic() - last_flush > 30:
+                    flush()
+                    last_flush = time.monotonic()
+        flush()
+        if job["cancel"]:
+            state = "error" if message else "cancelled"
+    except Exception as exc:
+        app.logger.exception("Agent screening failed")
+        state, message = "error", f"Agent screening stopped: {exc}"
+    with _AGENT_JOBS_LOCK:
+        job["state"] = state
+        job["message"] = message
+        job["finishedAt"] = datetime.now(timezone.utc).replace(tzinfo=None).isoformat() + "Z"
 
 
 # --- API: Test Connection (proxy to avoid browser CORS restrictions) ---
@@ -3762,7 +6001,31 @@ _LANG_NAME_TO_CODE = {
     "italian": "it", "it": "it",
     "chinese": "zh", "zh": "zh", "zh-cn": "zh", "zh-tw": "zh",
     "japanese": "ja", "ja": "ja",
+    # Other languages databases report (by name or ISO 639-2/3 code). Without
+    # them a record in, say, Vietnamese lost its language and was re-guessed.
+    "eng": "en", "fre": "fr", "fra": "fr", "ger": "de", "deu": "de", "spa": "es", "por": "pt",
+    "ita": "it", "chi": "zh", "zho": "zh", "jpn": "ja",
+    "vietnamese": "vi", "vie": "vi", "korean": "ko", "kor": "ko", "russian": "ru", "rus": "ru",
+    "ukrainian": "uk", "ukr": "uk", "polish": "pl", "pol": "pl", "czech": "cs", "cze": "cs", "ces": "cs",
+    "slovak": "sk", "slo": "sk", "slk": "sk", "slovenian": "sl", "slovene": "sl", "slv": "sl",
+    "croatian": "hr", "hrv": "hr", "serbian": "sr", "srp": "sr", "bulgarian": "bg", "bul": "bg",
+    "romanian": "ro", "rum": "ro", "ron": "ro", "hungarian": "hu", "hun": "hu", "greek": "el", "gre": "el",
+    "ell": "el", "turkish": "tr", "tur": "tr", "dutch": "nl", "dut": "nl", "nld": "nl",
+    "swedish": "sv", "swe": "sv", "norwegian": "no", "nor": "no", "danish": "da", "dan": "da",
+    "finnish": "fi", "fin": "fi", "estonian": "et", "est": "et", "latvian": "lv", "lav": "lv",
+    "lithuanian": "lt", "lit": "lt", "catalan": "ca", "cat": "ca", "galician": "gl", "glg": "gl",
+    "basque": "eu", "baq": "eu", "eus": "eu", "arabic": "ar", "ara": "ar", "persian": "fa", "farsi": "fa",
+    "per": "fa", "fas": "fa", "hebrew": "he", "heb": "he", "hindi": "hi", "hin": "hi", "thai": "th",
+    "tha": "th", "indonesian": "id", "ind": "id", "malay": "ms", "may": "ms", "msa": "ms",
+    "afrikaans": "af", "afr": "af", "icelandic": "is", "ice": "is", "isl": "is",
 }
+# ISO 639-1 codes: a database that already gives one is taken at its word.
+_ISO_639_1 = set("""aa ab ae af ak am an ar as av ay az ba be bg bh bi bm bn bo br bs ca ce ch co cr cs cu cv cy
+da de dv dz ee el en eo es et eu fa ff fi fj fo fr fy ga gd gl gn gu gv ha he hi ho hr ht hu hy hz ia id ie ig
+ii ik io is it iu ja jv ka kg ki kj kk kl km kn ko kr ks ku kv kw ky la lb lg li ln lo lt lu lv mg mh mi mk ml
+mn mr ms mt my na nb nd ne ng nl nn no nr nv ny oc oj om or os pa pi pl ps pt qu rm rn ro ru rw sa sc sd se sg
+si sk sl sm sn so sq sr ss st su sv sw ta te tg th ti tk tl tn to tr ts tt tw ty ug uk ur uz ve vi vo wa wo
+xh yi yo za zh zu""".split())
 
 
 def _normalize_language(value):
@@ -3774,6 +6037,10 @@ def _normalize_language(value):
         return ""
     if v in _LANG_NAME_TO_CODE:
         return _LANG_NAME_TO_CODE[v]
+    # A bare ISO 639-1 code, possibly with a region or a second language: "vi", "ko-KR", "en; fr".
+    code = re.match(r"^([a-z]{2})(?:$|[-;, /])", v)
+    if code and code.group(1) in _ISO_639_1:
+        return code.group(1)
     # Common patterns like en-US, pt-BR, fr-FR
     if len(v) >= 2 and v[:2].isalpha():
         prefix = v[:2]
@@ -3797,8 +6064,34 @@ def _detect_language(text):
     # Fast CJK heuristics
     if any("\u3040" <= c <= "\u30ff" for c in text):
         return "ja", 0.95
+    if any("\uac00" <= c <= "\ud7af" for c in text):
+        return "ko", 0.95
     if any("\u4e00" <= c <= "\u9fff" for c in text):
         return "zh", 0.9
+
+    # Other scripts: when most letters are in one script, the text is in that
+    # language (a few Greek letters in an English abstract are only symbols).
+    letters = [c for c in text if c.isalpha()]
+    def share(test):
+        return sum(1 for c in letters if test(c)) / len(letters) if letters else 0.0
+    for code, test, extra in (
+            ("ru", lambda c: "\u0400" <= c <= "\u04ff", (("uk", "іїєґІЇЄҐ"),)),
+            ("ar", lambda c: "\u0600" <= c <= "\u06ff", (("fa", "پچژگکی"),)),
+            ("el", lambda c: "\u0370" <= c <= "\u03ff", ()),
+            ("he", lambda c: "\u0590" <= c <= "\u05ff", ()),
+            ("hi", lambda c: "\u0900" <= c <= "\u097f", ()),
+            ("th", lambda c: "\u0e00" <= c <= "\u0e7f", ())):
+        if share(test) >= 0.5:
+            for variant, marks in extra:
+                if any(c in marks for c in text):
+                    return variant, 0.95
+            return code, 0.95
+    # Vietnamese: its own letters (ă â đ ê ô ơ ư and the tone-marked vowels)
+    # in a real share of the words, not just in an author's name.
+    viet = sum(1 for c in letters if c in "ăâđêôơưĂÂĐÊÔƠƯ" or "\u1ea0" <= c <= "\u1ef9")
+    tones = sum(1 for c in letters if "\u1ea0" <= c <= "\u1ef9")  # letters only Vietnamese uses
+    if viet >= 5 and tones >= 3 and viet / len(letters) >= 0.04:
+        return "vi", 0.95
 
     score_map = {
         "en": {" the ", " and ", " of ", " in ", " for ", " with ", "this ", " that "},
@@ -3820,6 +6113,20 @@ def _detect_language(text):
     second_score = sorted(scores.values(), reverse=True)[1]
     if best_score == 0:
         return "", 0.0
+    if best_code == "en":
+        # A few English words ("Rule of Two", "Top 10 for LLM") inside a text
+        # in another language do not make it English: English prose is full
+        # of function words, and its letters are almost all plain ASCII.
+        words = re.findall(r"[^\W\d_]+", lower)
+        function_words = {"the", "and", "of", "in", "for", "with", "to", "is", "are", "a", "an", "on",
+                          "this", "that", "by", "we", "from", "as", "be", "it", "its", "or", "which"}
+        foreign = share(lambda c: ord(c) > 127)
+        if len(words) >= 30:
+            ratio = sum(1 for w in words if w in function_words) / len(words)
+            if ratio < 0.05 or (ratio < 0.08 and foreign >= 0.02):
+                return "", 0.0
+        if foreign >= 0.1:
+            return "", 0.0
     confidence = min(0.95, 0.55 + 0.1 * (best_score - second_score))
     return best_code, round(confidence, 2)
 
@@ -6944,12 +9251,118 @@ def _dual_candidates(run, stage):
             (ta.get(_screening_paper_id(doc)) or {}).get("decision") == "include"]
 
 
+def _dual_sync_decision(run, stage, current, pid, timestamp):
+    """Write the final decision of one two-reviewer record into the stage's
+    decisions: the adjudication if any, otherwise the reviewers' shared
+    definite decision; with neither, any earlier final decision is removed.
+
+    In agent stages the final entry also records who decided it, so reports
+    can separate agent agreement from human adjudication.
+    """
+    record = current["records"][pid]
+    reviews = record["reviews"]
+    final = dict(record["adjudication"]) if record["adjudication"] else None
+    if final and current.get("agents"):
+        final["decidedBy"] = "audit" if final.get("audit") else "adjudicator"
+    if not final and len(reviews) == 2 and reviews["0"]["decision"] == reviews["1"]["decision"] != "unsure":
+        reasons = [f'{current["reviewers"][i]}: {reviews[str(i)]["reason"]}' for i in range(2)
+                   if reviews[str(i)]["reason"]]
+        final = {"decision": reviews["0"]["decision"], "reason": "; ".join(reasons), "timestamp": timestamp}
+        if final["decision"] == "exclude":
+            final.update(_joint_codes(_review_codes(reviews["0"]), _review_codes(reviews["1"]), _protocol_code_order()))
+        if current.get("agents"):
+            if all(reviews[str(i)].get("rule") for i in range(2)):
+                final["decidedBy"] = "rule"
+            else:
+                final["decidedBy"] = "agents"
+                models = [reviews[str(i)].get("model", "") for i in range(2)]
+                verifier = (reviews["0"].get("check") or {}).get("model")
+                final["aiModels"] = models + ([verifier] if verifier else [])
+    if stage == "title-abstract":
+        decisions = run.setdefault("screeningDecisions", {})
+    else:
+        full_text = run.setdefault("fullTextScreening", {"version": 0, "decisions": {}})
+        full_text["version"] += 1
+        decisions = full_text["decisions"]
+    if final:
+        decisions[pid] = final
+    else:
+        decisions.pop(pid, None)
+
+
+def _dual_agreement(current, order=None):
+    """How far the two reviewers agree, before any adjudication.
+
+    Cohen's kappa on include versus exclude (protocol 9.1; an uncertain answer
+    counts as include, a report not retrieved as exclude), on each reviewer's
+    own answer. Secondary: of the papers both excluded with codes, how many have
+    the same primary code and how many share at least one code.
+    """
+    order = _protocol_code_order() if order is None else order
+    pairs, joint, same, shared = [], 0, 0, 0
+    for record in ((current or {}).get("records") or {}).values():
+        reviews = record.get("reviews") or {}
+        if len(reviews) != 2:
+            continue
+        own = [reviews[k].get("initialDecision") or reviews[k]["decision"] for k in ("0", "1")]
+        pairs.append(tuple(d in ("include", "unsure") for d in own))
+        if own == ["exclude", "exclude"]:
+            first, second = (_normalize_codes(_review_codes(reviews[k]), order) for k in ("0", "1"))
+            if first and second:
+                joint += 1
+                same += first[0] == second[0]
+                shared += bool(set(first) & set(second))
+    n = len(pairs)
+    if not n:
+        return None
+    po = sum(1 for a, b in pairs if a == b) / n
+    pa, pb = sum(a for a, _ in pairs) / n, sum(b for _, b in pairs) / n
+    pe = pa * pb + (1 - pa) * (1 - pb)
+    return {"n": n, "agree": sum(1 for a, b in pairs if a == b),
+            "kappa": round((po - pe) / (1 - pe), 2) if pe < 1 else 1.0,
+            "jointExclusions": joint, "samePrimaryCode": same, "sharedCode": shared}
+
+
+def _dual_code_conflicts(current, order=None):
+    """{paperId: {"codes": [first, second], "shared": [...], "primary": code}} for papers both
+    reviewers excluded, not adjudicated, whose primary codes differ."""
+    order = _protocol_code_order() if order is None else order
+    out = {}
+    for pid, record in ((current or {}).get("records") or {}).items():
+        reviews = record.get("reviews") or {}
+        if (record.get("adjudication") or len(reviews) != 2
+                or not reviews["0"]["decision"] == reviews["1"]["decision"] == "exclude"):
+            continue
+        joint = _joint_codes(_review_codes(reviews["0"]), _review_codes(reviews["1"]), order)
+        if joint.get("codeConflict"):
+            out[pid] = dict(joint["codeConflict"], primary=joint["criterion"])
+    return out
+
+
 def _dual_response(run, stage):
     current = _dual_stage(run, stage)
     candidates = _dual_candidates(run, stage)
     eligible = {row["paperId"] for row in candidates if not row["ambiguous"]}
     inactive = sum(1 for pid in (current or {}).get("records", {}) if pid not in eligible)
-    return {"stage": current, "candidates": candidates, "inactive": inactive}
+    order = _protocol_code_order()
+    out = {"stage": current, "candidates": candidates, "inactive": inactive,
+           "agreement": _dual_agreement(current, order), "codeConflicts": _dual_code_conflicts(current, order)}
+    if current and current.get("agents") and stage == "title-abstract":
+        out["earlierLabels"] = _agent_earlier_labels(run)
+    return out
+
+
+def _agent_earlier_labels(run):
+    """{paperId: [{"source", "decision"}]}: the human's blind labels from the
+    calibration and the audit, shown when adjudicating the same paper."""
+    state = run.get("agentScreening") or {}
+    labels = {}
+    for source in ("calibration", "audit"):
+        for pid, label in (((state.get(source) or {}).get("human")) or {}).items():
+            if source == "audit" and label.get("source") == "calibration":
+                continue  # the same label, carried over
+            labels.setdefault(pid, []).append({"source": source, "decision": label.get("decision")})
+    return labels
 
 
 @app.route("/api/results/run/adhoc/<run_id>/dual-screening/<stage>", methods=["GET", "POST", "PUT"])
@@ -6998,15 +9411,22 @@ def run_dual_screening(run_id, stage, search_id=None):
                     not isinstance(reason, str) or len(reason) > 5000):
                 return jsonify({"error": "Invalid decision or reason."}), 400
             reason = reason.strip()
+            tag = str(body.get("tag") or "").strip()[:40]
+            extra = _codes_from_body(body, decision, _protocol_code_order())
+            if tag and decision == "include":
+                extra["tag"] = tag
             if decision in ("exclude", "not_retrieved") and not reason:
                 return jsonify({"error": "A reason is required for exclusion or non-retrieval."}), 400
+            if action == "review" and current.get("agents"):
+                return jsonify({"error": "Reviews in this stage come from the AI agents. "
+                                         "Use the Adjudicator role to decide conflicts."}), 409
             record = current["records"].setdefault(pid, {"reviews": {}, "adjudication": None})
             timestamp = datetime.now(timezone.utc).replace(tzinfo=None).isoformat() + "Z"
             if action == "review":
                 reviewer = body.get("reviewer")
                 if type(reviewer) is not int or reviewer not in (0, 1):
                     return jsonify({"error": "Select a reviewer."}), 400
-                entry = {"decision": decision, "reason": reason, "timestamp": timestamp}
+                entry = {"decision": decision, "reason": reason, "timestamp": timestamp, **extra}
                 record["reviews"][str(reviewer)] = entry
                 record["adjudication"] = None
                 event = {"paperId": pid, "action": action, "reviewer": current["reviewers"][reviewer], **entry}
@@ -7020,27 +9440,12 @@ def run_dual_screening(run_id, stage, search_id=None):
                         or not reason or decision == "unsure"):
                     return jsonify({"error": "Enter an adjudicator, a final decision, and an explanation."}), 400
                 entry = {"decision": decision, "reason": reason, "timestamp": timestamp,
-                         "adjudicator": adjudicator.strip()}
+                         "adjudicator": adjudicator.strip(), **extra}
                 record["adjudication"] = entry
                 event = {"paperId": pid, "action": action, **entry}
             current["history"].append(event)
             current["version"] += 1
-            reviews = record["reviews"]
-            final = record["adjudication"]
-            if not final and len(reviews) == 2 and reviews["0"]["decision"] == reviews["1"]["decision"] != "unsure":
-                reasons = [f'{current["reviewers"][i]}: {reviews[str(i)]["reason"]}' for i in range(2)
-                           if reviews[str(i)]["reason"]]
-                final = {"decision": reviews["0"]["decision"], "reason": "; ".join(reasons), "timestamp": timestamp}
-            if stage == "title-abstract":
-                decisions = run.setdefault("screeningDecisions", {})
-            else:
-                full_text = run.setdefault("fullTextScreening", {"version": 0, "decisions": {}})
-                full_text["version"] += 1
-                decisions = full_text["decisions"]
-            if final:
-                decisions[pid] = final.copy()
-            else:
-                decisions.pop(pid, None)
+            _dual_sync_decision(run, stage, current, pid, timestamp)
         if history is not None:
             history[index] = run
         _write_json_atomic(path, history if history is not None else run)
@@ -7071,22 +9476,45 @@ def _full_text_records(run):
             "dualReview": bool(_dual_stage(run, "full-text"))}
 
 
+_LEADING_CODE_RE = re.compile(r"^\s*([A-Z]{1,3}\s?-?\d{1,3})\b")
+
+
+def _exclusion_reason_key(decision, labels=None):
+    """What an exclusion is counted under: its criterion code (from the decision or the
+    start of its reason), labelled with the criterion's short text; otherwise the reason."""
+    reason = str(decision.get("reason") or "").strip()
+    code = decision.get("criterion") or ""
+    if not code:
+        m = _LEADING_CODE_RE.match(reason)
+        code = re.sub(r"[\s-]", "", m.group(1)).upper() if m else ""
+    if not code:
+        return reason or "No reason given"
+    label = (labels or {}).get(code)
+    return f"{code} ({label})" if label else code
+
+
 def _full_text_summary(records):
     candidates = records["candidates"]
     counts = {name: 0 for name in ("include", "exclude", "unsure", "not_retrieved")}
     excluded = []
+    labels = {c["code"]: _short_text(c["text"].split(" — ")[0], 70).rstrip(".")
+              for c in _protocol_criteria(_load_protocol())["exclusion"]}
+    by_reason = Counter()
     for row in candidates:
         decision = row["decision"]
         if not decision:
             continue
         counts[decision["decision"]] += 1
         if decision["decision"] == "exclude":
-            excluded.append({"paper": row["paper"], "reason": decision["reason"]})
+            excluded.append({"paper": row["paper"], "reason": decision["reason"],
+                             "criterion": decision.get("criterion", "")})
+            by_reason[_exclusion_reason_key(decision, labels)] += 1
     screened = sum(counts.values())
     return {"total": len(candidates), "screened": screened, "included": counts["include"],
             "excluded": counts["exclude"], "unsure": counts["unsure"],
             "notRetrieved": counts["not_retrieved"],
             "pending": len(candidates) - screened, "excludedRecords": excluded,
+            "exclusionReasons": [{"reason": r, "count": c} for r, c in by_reason.most_common()],
             "inactive": len(records["inactive"]),
             "ambiguous": sum(1 for row in candidates if row["ambiguous"]),
             "dualReview": records["dualReview"]}
@@ -7128,6 +9556,9 @@ def run_full_text_screening(run_id, search_id=None):
         else:
             decisions[body["paperId"]] = {"decision": body["decision"], "reason": body["reason"].strip(),
                                          "timestamp": datetime.now(timezone.utc).replace(tzinfo=None).isoformat() + "Z"}
+            decisions[body["paperId"]].update(_codes_from_body(body, body["decision"], _protocol_code_order()))
+            if body.get("tag") and body["decision"] == "include":
+                decisions[body["paperId"]]["tag"] = str(body["tag"]).strip()[:40]
         run["fullTextScreening"] = {"version": stored["version"] + 1, "decisions": decisions}
         if history is not None:
             history[index] = run
@@ -7213,7 +9644,12 @@ def evaluate_adhoc_checklist(run_id, search_id=None):
                         "revision": _checklist_revision(run, body["context"]),
                         "fullText": _full_text_summary(_full_text_records(run)),
                         "screeningDecisions": run.get("screeningDecisions") or {},
-                        "screeningDocs": run.get("docs") or []})
+                        "screeningDocs": run.get("docs") or [],
+                        "agentScreening": _agent_report(run),
+                        # Human two-reviewer stages: agreement before adjudication (protocol 9.1).
+                        "reviewerAgreement": {stage: _dual_agreement(_dual_stage(run, stage))
+                                              for stage in ("title-abstract", "full-text")
+                                              if _dual_stage(run, stage) and not _dual_stage(run, stage).get("agents")}})
 
 
 @app.route("/api/results/run/adhoc/<run_id>/checklist", methods=["PUT"])
@@ -7295,6 +9731,9 @@ def save_adhoc_screening_decision(run_id, search_id=None):
                 "reason": reason,
                 "timestamp": datetime.now(timezone.utc).replace(tzinfo=None).isoformat() + "Z",
             }
+            entry.update(_codes_from_body(body, decision, _protocol_code_order()))
+            if body.get("tag") and decision == "include":
+                entry["tag"] = str(body["tag"]).strip()[:40]
             # Provenance for PRISMA item 8: was this decision accepted from
             # an AI suggestion, and by which model?
             if body.get("aiAssisted"):
@@ -7537,21 +9976,33 @@ def _term_matches(term, text_lower):
     return re.search(pattern, text_lower) is not None
 
 
+def _term_group_matches(term, text_lower):
+    """Match one filter entry, which may be an OR group: "llm | large language model"
+    matches when any of its alternatives does. With ALL mode this expresses
+    (A1 or A2) and (B1 or B2), e.g. "an AI term and an assurance term"."""
+    return any(_term_matches(alt, text_lower) for alt in str(term or "").split("|"))
+
+
 def _split_filter_terms(terms):
     """Normalise a term list: one term per comma- or newline-separated entry.
 
     A list pasted one-phrase-per-line arrives as a single entry with embedded
     newlines, which would otherwise be matched as one impossible phrase.
     Commas inside double quotes are kept, so "safety, critical" stays whole.
+    An OR group ("llm | \"large language model\"") stays one entry even when
+    some of its alternatives are quoted.
     """
     if isinstance(terms, str):
         terms = [terms]
     out = []
     for entry in terms or []:
-        for part in re.findall(r'"[^"]*"|[^,\n\r]+', str(entry)):
-            part = part.strip()
-            if part.strip('"').strip("'").strip():
-                out.append(part)
+        # Entries are separated by commas and line breaks outside quotes.
+        for chunk in re.findall(r'(?:"[^"]*"|[^,\n\r"])+', str(entry)):
+            parts = [chunk] if "|" in chunk else re.findall(r'"[^"]*"|[^,\n\r]+', chunk)
+            for part in parts:
+                part = part.strip()
+                if part.strip('"').strip("'").strip():
+                    out.append(part)
     return out
 
 
@@ -7718,9 +10169,9 @@ def _apply_post_filters(all_docs, filters, prisma, origin=None):
         for d in all_docs:
             text = _term_haystack(d)
             if exclude_mode == "all":
-                hit = all(_term_matches(t, text) for t in exclude_terms)
+                hit = all(_term_group_matches(t, text) for t in exclude_terms)
             else:
-                hit = any(_term_matches(t, text) for t in exclude_terms)
+                hit = any(_term_group_matches(t, text) for t in exclude_terms)
             if hit:
                 removed_et.append(d)
             else:
@@ -7740,9 +10191,9 @@ def _apply_post_filters(all_docs, filters, prisma, origin=None):
         for doc in all_docs:
             text = _term_haystack(doc)
             if include_mode == "any":
-                match = any(_term_matches(term, text) for term in include_terms)
+                match = any(_term_group_matches(term, text) for term in include_terms)
             else:
-                match = all(_term_matches(term, text) for term in include_terms)
+                match = all(_term_group_matches(term, text) for term in include_terms)
             if match:
                 filtered.append(doc)
             else:
@@ -8232,6 +10683,12 @@ def export_replication_package():
                     "ai_vendor": dec.get("aiVendor", ""),
                     "ai_suggested": dec.get("aiSuggested", ""),
                     "ai_confidence": dec.get("aiConfidence", ""),
+                    # agent screening: "agents" (both agreed) or "adjudicator" (human)
+                    "decided_by": dec.get("decidedBy", ""),
+                    "ai_agent_models": "; ".join(dec.get("aiModels") or []),
+                    "primary_code": dec.get("criterion", ""),
+                    "all_codes": "; ".join(_decision_codes(dec)),
+                    "tag": dec.get("tag", ""),
                 })
 
     # T&A screening summary for the exported flow diagram
@@ -8365,7 +10822,8 @@ def export_replication_package():
         if screening_decisions:
             sd_output = io.StringIO()
             sd_fields = ["title", "authors", "year", "source", "doi", "decision", "reason", "screened_at",
-                         "ai_assisted", "ai_model", "ai_vendor", "ai_suggested", "ai_confidence"]
+                         "ai_assisted", "ai_model", "ai_vendor", "ai_suggested", "ai_confidence",
+                         "decided_by", "ai_agent_models", "primary_code", "all_codes", "tag"]
             sd_writer = csv.DictWriter(sd_output, fieldnames=sd_fields, extrasaction="ignore")
             sd_writer.writeheader()
             sd_writer.writerows(_csv_safe_row(row) for row in screening_decisions)
@@ -8373,7 +10831,8 @@ def export_replication_package():
 
         if full_text_records and (full_text_records["candidates"] or full_text_records["inactive"]):
             output = io.StringIO()
-            fields = ["paper_id", "title", "authors", "year", "source", "doi", "eligibility", "decision", "reason", "screened_at"]
+            fields = ["paper_id", "title", "authors", "year", "source", "doi", "eligibility", "decision", "reason",
+                      "primary_code", "all_codes", "tag", "screened_at"]
             writer = csv.DictWriter(output, fieldnames=fields)
             writer.writeheader()
             by_id = {_screening_paper_id(doc): doc for doc in (server_run.get("docs") or [])}
@@ -8389,13 +10848,17 @@ def export_replication_package():
                     "eligibility": "ambiguous identity" if row.get("ambiguous") else
                                    "eligible" if "paper" in row else "no longer eligible",
                     "decision": decision.get("decision", "pending"), "reason": decision.get("reason", ""),
-                    "screened_at": decision.get("timestamp", ""),
+                    "primary_code": decision.get("criterion", ""), "all_codes": "; ".join(_decision_codes(decision)),
+                    "tag": decision.get("tag", ""), "screened_at": decision.get("timestamp", ""),
                 }))
             zf.writestr(prefix + "02_data/full_text_screening.csv", output.getvalue())
 
         if server_run and server_run.get("dualScreening"):
             zf.writestr(prefix + "02_data/two_reviewer_screening.json",
                         json.dumps(server_run["dualScreening"], indent=2, ensure_ascii=False))
+        if server_run:
+            for rel_path, content in _agent_export_files(server_run).items():
+                zf.writestr(prefix + rel_path, content)
 
         # Fill-in templates for PRISMA items 18/21 (risk of bias) and 22 (certainty)
         final_studies = (included_docs if full_text_summary and
@@ -9190,12 +11653,16 @@ PRISMA 2020 guidelines for transparent reporting of systematic reviews.
 │   ├── screening_decisions.csv                  ← Title & abstract screening decisions (if performed)
 │   ├── full_text_screening.csv                  ← Full-text decisions and reasons (if candidates exist)
 │   ├── two_reviewer_screening.json              ← Reviewer and adjudication history (if enabled)
+│   ├── agent_screening.json                     ← AI agent screening: agents, prompts, calibration, audit (if used)
+│   ├── agent_calibration.csv                    ← Your blind calibration labels next to both agents (if used)
+│   ├── agent_audit.csv                          ← Your audit of the papers both agents excluded (if used)
 │   ├── risk_of_bias_template.csv                ← Blank risk-of-bias table per included study (fill in)
 │   ├── grade_certainty_template.csv             ← Blank GRADE certainty table per outcome (fill in)
 │   ├── prisma_data.json                         ← PRISMA flow data (machine-readable)
 │   └── prisma_manual_evidence.json              ← Manual steps and other sources (when a run is available)
 ├── 03_protocol/
-│   └── protocol.md                              ← Inclusion/exclusion criteria as prose
+│   ├── protocol.md                              ← Inclusion/exclusion criteria as prose
+│   └── agent_prompts.md                         ← Exact prompts sent to the AI agents (if used)
 ├── 04_images/
 │   └── README_images.txt                        ← Instructions for adding visualisations
 └── 05_evidence_checklist/
@@ -9396,6 +11863,9 @@ def _build_evidence_checklist(prisma, has_screening=False, written_files=None, t
         row("24: Protocol details", "03_protocol/review_protocol.json"),
         row("24: Search protocol", "03_protocol/protocol.md"),
         row("Search configuration", "search_configuration.json"),
+        *([row("8: AI agent screening", "02_data/agent_screening.json"),
+           row("8: AI agent prompts", "03_protocol/agent_prompts.md")]
+          if written_files and "02_data/agent_screening.json" in written_files else []),
         "-" * 88,
         "",
         "--- SUMMARY STATISTICS ---",
@@ -9484,6 +11954,8 @@ def _build_evidence_checklist(prisma, has_screening=False, written_files=None, t
         if review_protocol.get("reviewers"):
             lines.append(f"  Reviewers:           {review_protocol['reviewers']} (confirm screening roles)")
         for label, field in (
+            ("Inclusion criteria", "inclusionCriteria"),
+            ("Exclusion criteria", "exclusionCriteria"),
             ("Synthesis method",   "synthesisMethod"),
             ("Risk-of-bias tool",  "robTool"),
             ("Effect measures",    "effectMeasures"),

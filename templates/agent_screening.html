@@ -1,0 +1,1029 @@
+{% extends "base.html" %}
+{% block title %}Review Sentinel Prime - AI agent screening{% endblock %}
+{% block head_extra %}
+<style>
+    .ag-container { width: 100%; max-width: 1100px; min-width: 0; margin: 0 auto; padding: 0 1.5rem; }
+    .ag-container .card { padding: 1.25rem 1.5rem; margin-bottom: 1rem; }
+    .ag-container .card > h2 { margin: 0 0 .6rem; }
+    .ag-container .card h3 { font-size: var(--text-base); font-weight: 700; color: var(--c-text); margin: 1.1rem 0 .5rem; }
+    .ag-links { margin-bottom: 1rem; }
+    .ag-status { padding: 1rem 1.25rem; margin-bottom: 1rem; border: 1px solid var(--c-border); border-radius: var(--r-lg); background: var(--c-bg); color: var(--c-text-2); font-size: var(--text-sm); line-height: 1.5; }
+    .ag-alert:empty { display: none; }
+    .ag-alert { margin-bottom: 1rem; overflow-wrap: anywhere; }
+    .ag-actions { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; margin: .75rem 0 0; }
+    .ag-actions label, .ag-actions .ag-unit { color: var(--c-text-2); font-size: var(--text-sm); font-weight: 600; }
+    .ag-actions input[type="number"] { width: 6rem !important; }
+    .ag-actions .ag-sep { width: 1px; align-self: stretch; background: var(--c-border); margin: 0 .25rem; }
+    .ag-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 1rem; margin: .75rem 0; }
+    .ag-col { border: 1px solid var(--c-border); border-radius: var(--r-md); padding: .9rem 1rem; }
+    .ag-container .ag-col h3 { margin: 0 0 .25rem; font-size: var(--text-base); }
+    .ag-col label { display: block; color: var(--c-text-2); font-weight: 600; font-size: var(--text-sm); margin: .75rem 0 .35rem; }
+    .ag-col select { width: 100%; }
+    .ag-col .ag-actions { margin-top: .6rem; }
+    /* Agent roles: one card per role; subgrid rows keep Service, Model and the buttons level across the cards. */
+    .ag-roles { grid-template-rows: auto; }
+    .ag-role { display: grid; grid-template-rows: subgrid; grid-row: span 7; row-gap: 0; background: var(--c-surface); }
+    .ag-role-head { display: flex; gap: .65rem; align-items: flex-start; }
+    .ag-role-letter { flex: 0 0 auto; width: 1.75rem; height: 1.75rem; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center;
+        font-size: var(--text-sm); font-weight: 700; color: var(--c-primary); background: var(--c-primary-lt); border: 1px solid #bfdbfe; }
+    .ag-container .ag-role h3 { margin: .1rem 0 .2rem; font-size: var(--text-base); display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; }
+    .ag-role-desc { font-size: var(--text-sm); color: var(--c-text-2); line-height: 1.5; margin: 0; }
+    .ag-chip { font-size: var(--text-xs); font-weight: 600; color: var(--c-text-2); background: var(--c-bg); border: 1px solid var(--c-border); border-radius: 999px; padding: .05rem .5rem; }
+    .ag-role .ag-actions { margin-top: .75rem; align-self: end; }
+    .ag-role .ag-test { margin: .5rem 0 0; font-size: var(--text-xs); }
+    .ag-role .ag-test:empty { display: none; }
+    .ag-summary { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; justify-content: space-between; margin: .25rem 0 .5rem; }
+    .ag-summary-list { display: flex; flex-wrap: wrap; gap: .5rem; }
+    .ag-summary-item { display: inline-flex; align-items: center; gap: .45rem; padding: .35rem .7rem .35rem .4rem; border: 1px solid var(--c-border); border-radius: 999px;
+        font-size: var(--text-sm); color: var(--c-text); background: var(--c-surface); }
+    .ag-summary-item .ag-role-letter { width: 1.4rem; height: 1.4rem; font-size: var(--text-xs); }
+    .ag-summary-item span.k { color: var(--c-text-2); }
+    .ag-hint { font-size: var(--text-sm); color: var(--c-text-2); line-height: 1.5; margin: .35rem 0; }
+    .ag-ok, .ag-warn, .ag-bad, .ag-info { font-size: var(--text-sm); line-height: 1.5; margin: .6rem 0; padding: .55rem .75rem; border-radius: var(--r-sm); border-left: 3px solid; }
+    .ag-ok { background: var(--c-success-bg); border-left-color: var(--c-success); color: #166534; }
+    .ag-warn { background: var(--c-warning-bg); border-left-color: var(--c-warning); color: #92400e; }
+    .ag-bad { background: var(--c-danger-bg); border-left-color: var(--c-danger); color: #991b1b; }
+    .ag-info { background: var(--c-primary-lt); border-left-color: var(--c-primary); color: var(--c-text); }
+    .ag-paper { border: 1px solid var(--c-border); border-radius: var(--r-lg); padding: 1.25rem 1.5rem; margin: .75rem 0; background: var(--c-surface); }
+    .ag-container .ag-paper h3 { margin: 0; font-size: 1.1rem; line-height: 1.4; overflow-wrap: anywhere; }
+    .ag-meta { font-size: var(--text-sm); color: var(--c-text-2); margin-top: .35rem; overflow-wrap: anywhere; }
+    .ag-abstract { font-size: .9rem; color: var(--c-text); line-height: 1.6; margin-top: .75rem; padding-top: .75rem; border-top: 1px solid var(--c-border); white-space: pre-wrap; }
+    .ag-abstract:empty { display: none; }
+    .ag-position { color: var(--c-text-2); font-size: var(--text-sm); font-weight: 600; }
+    .decision-btns { display: flex; gap: .65rem; flex-wrap: wrap; }
+    .decision-btns .btn { flex: 1; min-width: 120px; }
+    .decision-btns kbd { font: inherit; font-size: var(--text-xs); opacity: .8; border: 1px solid rgba(255,255,255,.55); border-radius: 4px; padding: 0 .3rem; }
+    .btn-include { background: var(--c-success); border-color: var(--c-success); color: #fff; }
+    .btn-include:hover:not(:disabled) { background: #15803d; border-color: #15803d; }
+    .btn-include.active { background: #14532d; border-color: #14532d; box-shadow: 0 0 0 3px rgba(22,163,74,.3); }
+    .btn-exclude { background: var(--c-danger); border-color: var(--c-danger); color: #fff; }
+    .btn-exclude:hover:not(:disabled) { background: #b91c1c; border-color: #b91c1c; }
+    .btn-exclude.active { background: #7f1d1d; border-color: #7f1d1d; box-shadow: 0 0 0 3px rgba(220,38,38,.3); }
+    .btn-unsure { background: var(--c-warning); border-color: var(--c-warning); color: #fff; }
+    .btn-unsure:hover:not(:disabled) { background: #b45309; border-color: #b45309; }
+    .btn-unsure.active { background: #78350f; border-color: #78350f; box-shadow: 0 0 0 3px rgba(217,119,6,.3); }
+    .ag-bar { height: 8px; background: var(--c-border); border-radius: 999px; overflow: hidden; margin: .5rem 0; }
+    .ag-bar > div { height: 100%; background: var(--c-primary); width: 0; transition: width .3s; }
+    .ag-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: var(--text-sm); margin: .5rem 0 1rem; border: 1px solid var(--c-border); border-radius: var(--r-md); overflow: hidden; }
+    .ag-table th, .ag-table td { text-align: left; padding: .45rem .65rem; border-bottom: 1px solid var(--c-border); vertical-align: top; overflow-wrap: anywhere; }
+    .ag-table thead th { background: var(--c-bg); color: var(--c-text-2); font-size: var(--text-xs); text-transform: uppercase; letter-spacing: .03em; }
+    .ag-table tbody tr:last-child td { border-bottom: none; }
+    .ag-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: .6rem; margin: .75rem 0; }
+    .ag-stat { border: 1px solid var(--c-border); border-radius: var(--r-md); padding: .65rem .8rem; background: var(--c-surface); }
+    .ag-stat .v { font-size: var(--text-xl); font-weight: 700; color: var(--c-text); line-height: 1.2; }
+    .ag-stat .k { font-size: var(--text-xs); color: var(--c-text-2); margin-top: .15rem; }
+    .ag-stat.attention { border-color: #fcd34d; background: var(--c-warning-bg); }
+    .ag-details { list-style: none; margin: .25rem 0 .75rem; padding: 0; font-size: var(--text-sm); color: var(--c-text-2); }
+    .ag-details li { padding: .3rem 0; border-bottom: 1px dashed var(--c-border); }
+    .ag-details li:last-child { border-bottom: none; }
+    .ag-details strong { color: var(--c-text); }
+    .ag-table td.ag-nowrap { white-space: nowrap; }
+    .ag-steps { display: flex; flex-wrap: wrap; align-items: stretch; gap: .5rem; margin: 0 0 1rem; }
+    .ag-step { flex: 1 1 150px; display: flex; gap: .6rem; align-items: flex-start; padding: .65rem .8rem; border: 1px solid var(--c-border); border-radius: var(--r-md); background: var(--c-surface); cursor: pointer; text-align: left; font: inherit; color: inherit; }
+    .ag-step:hover { border-color: var(--c-primary); }
+    .ag-step .n { flex: 0 0 auto; width: 1.6rem; height: 1.6rem; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; font-size: var(--text-xs); font-weight: 700; background: var(--c-bg); color: var(--c-text-2); border: 1px solid var(--c-border); }
+    .ag-step .t { font-size: var(--text-sm); font-weight: 700; color: var(--c-text); line-height: 1.3; }
+    .ag-step .s { font-size: var(--text-xs); color: var(--c-text-2); margin-top: .1rem; }
+    .ag-step.done .n { background: var(--c-success); border-color: var(--c-success); color: #fff; }
+    .ag-step.current { border-color: var(--c-primary); box-shadow: 0 0 0 3px rgba(37,99,235,.12); }
+    .ag-step.current .n { background: var(--c-primary); border-color: var(--c-primary); color: #fff; }
+    .ag-next { margin: -.25rem 0 1rem; display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; font-size: var(--text-sm); color: var(--c-text-2); }
+    .decision-indicator { display: inline-flex; align-items: center; font-size: var(--text-xs); font-weight: 700; padding: .2rem .6rem; border-radius: 999px; white-space: nowrap; }
+    .di-include { background: var(--c-success-bg); color: var(--c-success); border: 1px solid #a5d6a7; }
+    .di-exclude { background: var(--c-danger-bg); color: var(--c-danger); border: 1px solid #fca5a5; }
+    .di-unsure  { background: var(--c-warning-bg); color: var(--c-warning); border: 1px solid #fcd34d; }
+    .ag-recommend { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; padding: .6rem .8rem; margin: .5rem 0 .75rem;
+        border: 1px solid var(--c-border); border-radius: var(--r-md); background: var(--c-bg); }
+    .ag-recommend p { margin: 0; flex: 1 1 320px; font-size: var(--text-sm); color: var(--c-text); }
+    .ag-recommend-status { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+</style>
+{% endblock %}
+{% block content %}
+<div class="ag-container">
+    <div class="page-heading">
+    <h1>AI agent screening</h1>
+    <p>Two AI researchers screen every title and abstract independently, and an optional third agent re-checks the papers they agree on. A paper both agents exclude, or both include, is decided; an agent's <em>unsure</em> counts as include (an uncertain record goes on to full text), so only papers one agent excludes and the other does not come to you as adjudicator, with those the verifier does not confirm. Calibrate first: screen a random sample yourself, without seeing the agents, and RSP shows how many relevant papers the agents would lose.</p>
+    </div>
+    <div class="ag-actions ag-links">
+        <a id="screeningLink" class="btn btn-neutral btn-sm">Screening</a>
+        <a id="conflictsLink" class="btn btn-neutral btn-sm" style="display:none;">Resolve conflicts</a>
+        <a id="prismaLink" class="btn btn-neutral btn-sm">PRISMA</a>
+        <a href="/settings" class="btn btn-neutral btn-sm">AI services (Settings)</a>
+    </div>
+    <p id="status" role="status" class="ag-status">Loading run...</p>
+    <p id="error" role="alert" class="field-error ag-alert"></p>
+    <nav id="steps" class="ag-steps" aria-label="Steps" style="display:none;"></nav>
+    <div id="nextStep" class="ag-next" style="display:none;"></div>
+
+    <section class="card" id="jobBox" style="display:none;">
+        <h2 id="jobTitle">Agents running</h2>
+        <div class="ag-bar"><div id="jobBar"></div></div>
+        <p id="jobText" class="ag-hint"></p>
+        <div class="ag-actions"><button id="jobCancel" class="btn btn-neutral btn-sm" type="button">Cancel</button></div>
+        <ul id="jobErrors" class="ag-hint"></ul>
+    </section>
+
+    <section class="card" id="agentsCard">
+        <h2>1. Agents</h2>
+        <div id="agentsSummary" class="ag-summary" style="display:none;">
+            <div id="agentsSummaryList" class="ag-summary-list"></div>
+            <button type="button" class="btn btn-neutral btn-sm" id="agentsEdit">Change agents</button>
+        </div>
+        <div id="agentsForm">
+        <p class="ag-hint">The agents use the AI services set up in <a href="/settings">Settings &rarr; AI Screening Assistant</a>, with their keys. Choose a different model family for each agent so their mistakes are less alike: the same model in both roles agrees with itself and is not a second reviewer. If you add a verifier, a joint decision it does not confirm comes to you instead of being final.</p>
+        <div class="ag-recommend">
+            <p><strong>Recommended set-up:</strong> Gemma 4 31B as screener and Qwen 3.8 27B as inclusion advocate, both on Ollama, without a verifier (<a href="/manual#ai-agents-recommended">why</a>). They need about 24&nbsp;GB of graphics memory or a Mac with 48&nbsp;GB or more.</p>
+            <button type="button" class="btn btn-neutral btn-sm" id="useRecommended">Use recommended set-up</button>
+        </div>
+        <p id="recommendStatus" class="ag-hint ag-recommend-status" role="status"></p>
+        <div class="ag-grid ag-roles">
+            <div class="ag-col ag-role">
+                <div class="ag-role-head"><span class="ag-role-letter" aria-hidden="true">A</span><div><h3>Screener</h3><p class="ag-role-desc">Screens every paper, criterion by criterion.</p></div></div>
+                <label for="vendorA">Service</label>
+                <select id="vendorA"></select>
+                <label for="modelA">Model</label>
+                <select id="modelA"></select>
+                <div class="ag-actions">
+                    <button type="button" class="btn btn-neutral btn-sm" data-refresh="A">Refresh models</button>
+                    <button type="button" class="btn btn-neutral btn-sm" data-test="A">Test</button>
+                </div>
+                <p id="testA" class="ag-hint ag-test" role="status"></p>
+            </div>
+            <div class="ag-col ag-role">
+                <div class="ag-role-head"><span class="ag-role-letter" aria-hidden="true">B</span><div><h3>Inclusion advocate</h3><p class="ag-role-desc">Screens every paper without seeing A, looking for reasons to include.</p></div></div>
+                <label for="vendorB">Service</label>
+                <select id="vendorB"></select>
+                <label for="modelB">Model</label>
+                <select id="modelB"></select>
+                <div class="ag-actions">
+                    <button type="button" class="btn btn-neutral btn-sm" data-refresh="B">Refresh models</button>
+                    <button type="button" class="btn btn-neutral btn-sm" data-test="B">Test</button>
+                </div>
+                <p id="testB" class="ag-hint ag-test" role="status"></p>
+            </div>
+            <div class="ag-col ag-role">
+                <div class="ag-role-head"><span class="ag-role-letter" aria-hidden="true">C</span><div><h3>Verifier <span class="ag-chip">optional</span></h3><p class="ag-role-desc">Re-checks, blind and with reasoning on, the papers A and B agree on. With <em>None</em>, each agent re-checks its own exclusions.</p></div></div>
+                <label for="vendorC">Service</label>
+                <select id="vendorC"></select>
+                <label for="modelC">Model</label>
+                <select id="modelC"></select>
+                <div class="ag-actions">
+                    <button type="button" class="btn btn-neutral btn-sm" data-refresh="C">Refresh models</button>
+                    <button type="button" class="btn btn-neutral btn-sm" data-test="C">Test</button>
+                </div>
+                <p id="testC" class="ag-hint ag-test" role="status"></p>
+            </div>
+        </div>
+        </div>
+        <p id="rulesInfo" class="ag-hint" style="display:none;"></p>
+        <p id="rulesWarn" class="ag-warn" style="display:none;"></p>
+        <p id="agentWarn" class="ag-warn" style="display:none;"></p>
+        <div class="ag-actions" id="agentsSaveRow"><button id="saveAgents" type="button" class="btn btn-primary btn-sm">Save agents</button><button id="cancelAgents" type="button" class="btn btn-neutral btn-sm" style="display:none;">Cancel</button></div>
+        <p id="noServices" class="ag-warn" style="display:none;">No AI service is set up yet. Open Settings &rarr; AI Screening Assistant, choose a service, then use <em>Test &amp; Save</em>. Repeat for a second service if you want two model families.</p>
+    </section>
+
+    <section class="card" id="calCard">
+        <h2>2. Calibration (blind)</h2>
+        <div id="calEmpty">
+            <p class="ag-hint">Screen a random sample yourself without seeing the agents. The agents then screen the same papers, and RSP measures how many papers you judged relevant (included or <em>unsure</em>) both agents would exclude. Fill in the inclusion and exclusion criteria in the Review Protocol (PRISMA page) first: the agents screen against them.</p>
+            <div class="ag-actions">
+                <label for="calSize">Sample size</label>
+                <input id="calSize" type="number" min="10" max="1000" value="100">
+                <button id="calCreate" type="button" class="btn btn-primary btn-sm">Create random sample</button>
+            </div>
+        </div>
+        <div id="calLabel" style="display:none;">
+            <div class="ag-actions">
+                <span id="calProgress" class="ag-position"></span>
+                <button type="button" class="btn btn-neutral btn-sm" id="calPrev">Previous</button>
+                <button type="button" class="btn btn-neutral btn-sm" id="calNext">Next</button>
+                <button type="button" class="btn btn-neutral btn-sm" id="calNextOpen">Next unlabelled</button>
+            </div>
+            <div class="ag-paper">
+                <h3 id="calTitle"></h3>
+                <div id="calMeta" class="ag-meta"></div>
+                <div id="calAbstract" class="ag-abstract"></div>
+            </div>
+            <div class="decision-btns">
+                <button type="button" class="btn btn-include ag-label-btn" data-for="cal" data-label="include"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.5"/><polyline points="5,8.5 7,10.5 11,6.5"/></svg> Include <kbd>I</kbd></button>
+                <button type="button" class="btn btn-unsure ag-label-btn" data-for="cal" data-label="unsure"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.5"/><path d="M6 6.2a2 2 0 013.8 1c0 1.5-2 1.5-2 3"/><circle cx="8" cy="12" r="0.5" fill="currentColor" stroke="none"/></svg> Unsure <kbd>U</kbd></button>
+                <button type="button" class="btn btn-exclude ag-label-btn" data-for="cal" data-label="exclude"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.5"/><line x1="5.5" y1="5.5" x2="10.5" y2="10.5"/><line x1="10.5" y1="5.5" x2="5.5" y2="10.5"/></svg> Exclude <kbd>E</kbd></button>
+            </div>
+        </div>
+        <div id="calRun" style="display:none;">
+            <p class="ag-ok">You have screened every paper of the sample. Now let the agents screen the same papers.</p>
+            <div class="ag-actions"><button id="calRunBtn" type="button" class="btn btn-primary btn-sm">Run agents on the sample</button></div>
+        </div>
+        <div id="calResults" style="display:none;"></div>
+        <p id="calStale" class="ag-warn" style="display:none;"></p>
+        <div class="ag-actions" id="calResetBox" style="display:none;">
+            <label for="calTarget">Target recall</label>
+            <input id="calTarget" type="number" min="50" max="100" step="1"> <span class="ag-unit">%</span>
+            <button id="calTargetSave" type="button" class="btn btn-neutral btn-sm">Save target</button>
+            <span class="ag-sep" aria-hidden="true"></span>
+            <label for="calExtendSize">Add</label>
+            <input id="calExtendSize" type="number" min="1" value="100">
+            <button id="calExtend" type="button" class="btn btn-neutral btn-sm" title="Draw more random papers; your labels and the agents' answers so far are kept">papers to the sample</button>
+            <span class="ag-sep" aria-hidden="true"></span>
+            <button id="calReset" type="button" class="btn btn-neutral btn-sm">Reset calibration</button>
+        </div>
+    </section>
+
+    <section class="card" id="fullCard">
+        <h2>3. Screen all papers</h2>
+        <div id="fullInfo"></div>
+        <div id="fullSummary"></div>
+        <div class="ag-actions">
+            <button id="fullStart" type="button" class="btn btn-primary btn-sm">Run agents on all papers</button>
+        </div>
+    </section>
+
+    <section class="card" id="auditCard" style="display:none;">
+        <h2>4. Audit the agents' exclusions</h2>
+        <p id="audUnavailable" class="ag-hint" style="display:none;"></p>
+        <div id="audEmpty" style="display:none;">
+            <p class="ag-hint">Papers both agents excluded never reach you. Screen a random sample of them yourself, without the agents' reasons. Any paper you include or mark unsure is reversed and goes on to full-text screening. If you find none relevant in <em>n</em> papers, you can state with 95% confidence that fewer than about 3/<em>n</em> of all the agents' exclusions are relevant: 300 papers give about 1%, 600 about 0.5%.</p>
+            <div class="ag-actions">
+                <label for="audSize">Sample size</label>
+                <input id="audSize" type="number" min="1">
+                <span id="audPopulation" class="ag-hint"></span>
+                <button id="audCreate" type="button" class="btn btn-primary btn-sm">Draw audit sample</button>
+            </div>
+        </div>
+        <div id="audLabel" style="display:none;">
+            <div class="ag-actions">
+                <span id="audProgress" class="ag-position"></span>
+                <button type="button" class="btn btn-neutral btn-sm" id="audPrev">Previous</button>
+                <button type="button" class="btn btn-neutral btn-sm" id="audNext">Next</button>
+                <button type="button" class="btn btn-neutral btn-sm" id="audNextOpen">Next unlabelled</button>
+            </div>
+            <div class="ag-paper">
+                <h3 id="audTitle"></h3>
+                <div id="audMeta" class="ag-meta"></div>
+                <div id="audAbstract" class="ag-abstract"></div>
+            </div>
+            <div class="decision-btns">
+                <button type="button" class="btn btn-include ag-label-btn" data-for="aud" data-label="include"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.5"/><polyline points="5,8.5 7,10.5 11,6.5"/></svg> Include <kbd>I</kbd></button>
+                <button type="button" class="btn btn-unsure ag-label-btn" data-for="aud" data-label="unsure"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.5"/><path d="M6 6.2a2 2 0 013.8 1c0 1.5-2 1.5-2 3"/><circle cx="8" cy="12" r="0.5" fill="currentColor" stroke="none"/></svg> Unsure <kbd>U</kbd></button>
+                <button type="button" class="btn btn-exclude ag-label-btn" data-for="aud" data-label="exclude"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.5"/><line x1="5.5" y1="5.5" x2="10.5" y2="10.5"/><line x1="10.5" y1="5.5" x2="5.5" y2="10.5"/></svg> Exclude <kbd>E</kbd></button>
+            </div>
+        </div>
+        <div id="audResults" style="display:none;"></div>
+        <div class="ag-actions" id="audResetBox" style="display:none;">
+            <button id="audReview" type="button" class="btn btn-neutral btn-sm">Review your audit decisions</button>
+            <span id="audExtendBox" class="ag-actions" style="margin:0;">
+                <label for="audExtendSize">Add</label>
+                <input id="audExtendSize" type="number" min="1" value="100">
+                <button id="audExtend" type="button" class="btn btn-neutral btn-sm" title="Draw more random exclusions; your audit decisions so far are kept">papers to the audit</button>
+            </span>
+            <button id="audReset" type="button" class="btn btn-neutral btn-sm">Reset audit</button>
+        </div>
+    </section>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+    const params = new URLSearchParams(location.search);
+    const runId = params.get('runId'), searchId = params.get('searchId');
+    const el = id => document.getElementById(id);
+    const query = '?runId=' + encodeURIComponent(runId || '') + (searchId ? '&searchId=' + encodeURIComponent(searchId) : '');
+    const base = searchId
+        ? '/api/results/run/saved/' + encodeURIComponent(searchId) + '/' + encodeURIComponent(runId || '')
+        : '/api/results/run/adhoc/' + encodeURIComponent(runId || '');
+    el('screeningLink').href = '/screening' + query;
+    el('prismaLink').href = '/prisma' + query;
+    el('conflictsLink').href = '/dual-screening' + query + '&stage=title-abstract&role=adjudicate';
+
+    let overview = null, services = [], pollTimer = null, busy = false, auditReview = false;
+    const pct = v => v == null ? 'n/a' : Math.round(v * 100) + '%';
+    // Names shown on screen; the records, exports and prompts keep the letters A, B and C.
+    const AGENT_NAMES = {A: 'Screener (A)', B: 'Inclusion advocate (B)', C: 'Verifier (C)'};
+    const agentLabel = r => String(r || '').replace(/^Agent ([ABC]) \((.*)\)$/, (m, k, model) => `${AGENT_NAMES[k]}: ${model}`);
+    const pill = d => `<span class="decision-indicator di-${['include', 'exclude', 'unsure'].includes(d) ? d : 'unsure'}">${String(d || '').replace(/^./, c => c.toUpperCase())}</span>`;
+    const escapeHtml = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+    const fmtMinutes = min => min < 90 ? Math.max(1, Math.round(min)) + ' min' : (min / 60).toFixed(1) + ' h';
+
+    async function api(url, method, body) {
+        const resp = await fetch(url, {method: method || 'GET', headers: {'Content-Type': 'application/json'},
+            body: body ? JSON.stringify(body) : undefined});
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok || data.error) throw new Error(data.error || data.message || ('HTTP ' + resp.status));
+        return data;
+    }
+    function showError(e) { el('error').textContent = e ? (e.message || String(e)) : ''; }
+
+    // ── Agents (services and models) ─────────────────────────
+    function serviceLabel(s) {
+        let host = s.endpoint;
+        try { host = new URL(s.endpoint).host; } catch (e) { /* keep raw */ }
+        return `${s.vendor} — ${host}`;
+    }
+    function serviceFor(agent) { return services.find(s => s.vendor === el('vendor' + agent).value) || null; }
+    function isLocal(s) {
+        return !!s && (s.provider === 'ollama' || s.vendor === 'ollama' || s.vendor === 'lmstudio' ||
+            /localhost|127\.0\.0\.1|host\.docker\.internal|\/\/192\.168\.|\/\/10\./.test(s.endpoint || ''));
+    }
+    function setModels(agent, models, selected) {
+        const sel = el('model' + agent);
+        const list = Array.from(new Set([...(selected ? [selected] : []), ...models]));
+        sel.replaceChildren(...list.map(m => new Option(m, m)));
+        if (selected) sel.value = selected;
+    }
+    async function refreshModels(agent) {
+        const s = serviceFor(agent);
+        if (!s) return;
+        el('test' + agent).textContent = 'Loading models...';
+        try {
+            const data = await api('/api/ai-config/models', 'POST', {vendor: s.vendor, provider: s.provider, endpoint: s.endpoint});
+            if (!data.ok) throw new Error(data.message || 'Could not list models.');
+            setModels(agent, data.models, el('model' + agent).value);
+            el('test' + agent).textContent = `${data.models.length} models available.`;
+        } catch (e) { el('test' + agent).textContent = e.message; }
+        checkAgents();
+    }
+    async function testAgent(agent) {
+        const s = serviceFor(agent), model = el('model' + agent).value;
+        if (!s || !model) { el('test' + agent).textContent = 'Choose a service and a model first.'; return; }
+        el('test' + agent).textContent = 'Testing...';
+        try {
+            const data = await fetch('/api/ai-config/test', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({vendor: s.vendor, provider: s.provider, endpoint: s.endpoint, model})}).then(r => r.json());
+            el('test' + agent).textContent = data.message || (data.ok ? 'OK' : 'Failed');
+        } catch (e) { el('test' + agent).textContent = e.message; }
+    }
+    // Model family from a model name (gemma4:31b-it-q4_K_M → gemma, openai/gpt-oss-120b → gpt-oss), so two
+    // agents of one family are flagged even when their sizes or tags differ.
+    const FAMILIES = ['gpt-oss', 'gemma', 'gemini', 'qwen', 'llama', 'mistral', 'mixtral', 'magistral', 'devstral', 'ministral',
+        'phi', 'deepseek', 'claude', 'granite', 'olmo', 'nemotron', 'kimi', 'glm', 'command', 'falcon', 'gpt'];
+    const FAMILY_ALIAS = {mixtral: 'mistral', magistral: 'mistral', devstral: 'mistral', ministral: 'mistral'};
+    function modelFamily(model) {
+        const m = String(model || '').trim().toLowerCase().split('/').pop().split(':')[0];
+        if (!m) return '';
+        if (/^o\d/.test(m)) return 'openai-o';
+        const f = FAMILIES.find(x => m.startsWith(x));
+        if (f) return FAMILY_ALIAS[f] || f;
+        const lead = m.match(/^[a-z]+/);
+        return lead ? lead[0] : m;
+    }
+    const familyName = f => f === 'gpt-oss' || f === 'openai-o' ? f : f.charAt(0).toUpperCase() + f.slice(1);
+    function checkAgents() {
+        const a = el('modelA').value, b = el('modelB').value;
+        const warn = [];
+        const c = el('vendorC').value ? el('modelC').value : '';
+        const fa = modelFamily(a), fb = modelFamily(b), fc = modelFamily(c);
+        if (a && b && a === b) warn.push(`Both agents use the same model. In a pilot, one model in both roles agreed with itself almost always (Cohen's κ 0.98): the second agent was not an independent reviewer. Use two model families, for example the recommended set-up.`);
+        else if (a && b && fa && fa === fb) warn.push(`Both agents are ${familyName(fa)} models, so their mistakes tend to be alike. Prefer two model families, for example the recommended set-up.`);
+        if (c && (c === a || c === b)) warn.push('The verifier (C) uses the same model as another agent, so it adds little. Prefer a third model family.');
+        else if (c && fc && (fc === fa || fc === fb)) warn.push(`The verifier (C) is a ${familyName(fc)} model, like another agent, so it adds little. Prefer a third model family.`);
+        if (!isLocal(serviceFor('A')) || !isLocal(serviceFor('B')) || (c && !isLocal(serviceFor('C'))))
+            warn.push('At least one agent is an online service: titles, abstracts and your criteria will be sent to it. Use local models for confidential material.');
+        el('agentWarn').textContent = warn.join(' ');
+        el('agentWarn').style.display = warn.length ? '' : 'none';
+    }
+    async function loadAgents() {
+        const data = await api('/api/agents/config');
+        services = data.profiles || [];
+        el('noServices').style.display = services.length ? 'none' : '';
+        ['A', 'B', 'C'].forEach(agent => {
+            const spec = (data.agents || {})[agent] || {};
+            const sel = el('vendor' + agent);
+            sel.replaceChildren(...(agent === 'C' ? [new Option('None', '')] : []),
+                ...services.map(s => new Option(serviceLabel(s), s.vendor)));
+            if (agent === 'C' && !spec.vendor) sel.value = '';
+            if (spec.vendor && services.some(s => s.vendor === spec.vendor)) sel.value = spec.vendor;
+            const s = serviceFor(agent);
+            setModels(agent, s && s.model ? [s.model] : [], spec.model || (s && s.model) || '');
+        });
+        checkAgents();
+    }
+    ['A', 'B', 'C'].forEach(agent => {
+        el('vendor' + agent).onchange = () => {
+            const s = serviceFor(agent);
+            setModels(agent, s && s.model ? [s.model] : [], (s && s.model) || '');
+            el('test' + agent).textContent = '';
+            checkAgents();
+        };
+        el('model' + agent).onchange = checkAgents;
+    });
+    document.querySelectorAll('[data-refresh]').forEach(b => { b.onclick = () => refreshModels(b.dataset.refresh); });
+
+    // ── Recommended set-up: Gemma 4 31B + Qwen 3.8 27B on Ollama, no verifier ──
+    // Fills the form only; nothing is saved until "Save agents". A model Ollama does not have yet
+    // gets a Download button (the same download as in Settings).
+    const RECOMMENDED = {A: 'gemma4:31b', B: 'qwen3.8:27b'};
+    const RECOMMENDED_SIZE = {'gemma4:31b': 'about 20 GB', 'qwen3.8:27b': 'about 18 GB'};
+    // An installed variant of the same model counts (gemma4:31b-it-q4_K_M, gemma4:31b-mlx).
+    const installedAs = (models, name) => models.find(m => m === name) || models.find(m => m.startsWith(name + '-')) || null;
+    const ollamaService = () => services.find(s => s.provider === 'ollama' || s.vendor === 'ollama') || null;
+    async function ollamaModels(s) {
+        const data = await api('/api/ai-config/models', 'POST', {vendor: s.vendor, provider: s.provider, endpoint: s.endpoint});
+        if (!data.ok) throw new Error(data.message || 'Could not list the models in Ollama.');
+        return data.models || [];
+    }
+    function applyRecommended(s, models) {
+        const missing = [];
+        ['A', 'B'].forEach(agent => {
+            el('vendor' + agent).value = s.vendor;
+            const found = installedAs(models, RECOMMENDED[agent]);
+            if (!found) missing.push(RECOMMENDED[agent]);
+            setModels(agent, models, found || RECOMMENDED[agent]);
+            el('test' + agent).textContent = found ? '' : `${RECOMMENDED[agent]} is not in Ollama yet: download it above.`;
+        });
+        el('vendorC').value = '';
+        setModels('C', [], '');
+        el('testC').textContent = '';
+        checkAgents();
+        return missing;
+    }
+    function showRecommendStatus(s, missing) {
+        const box = el('recommendStatus');
+        box.replaceChildren();
+        if (!missing.length) {
+            box.textContent = 'Recommended set-up filled in. Check it and click Save agents.';
+            return;
+        }
+        box.append(`Recommended set-up filled in, but Ollama does not have ${missing.join(' and ')} yet. Download, then click Save agents:`);
+        missing.forEach(name => {
+            const btn = document.createElement('button');
+            btn.type = 'button'; btn.className = 'btn btn-neutral btn-sm';
+            btn.textContent = `Download ${name} (${RECOMMENDED_SIZE[name]})`;
+            btn.onclick = async () => {
+                box.querySelectorAll('button').forEach(b => { b.disabled = true; });
+                btn.textContent = `Downloading ${name}… keep this page open`;
+                try {
+                    const data = await api('/api/ai-config/pull', 'POST', {model: name, vendor: s.vendor, provider: s.provider, endpoint: s.endpoint});
+                    if (!data.ok) throw new Error(data.message || 'Download failed.');
+                    showToast(data.message || `Model '${name}' downloaded.`, 'success');
+                    showRecommendStatus(s, applyRecommended(s, await ollamaModels(s)));
+                } catch (e) {
+                    box.querySelectorAll('button').forEach(b => { b.disabled = false; });
+                    btn.textContent = `Download ${name} (${RECOMMENDED_SIZE[name]})`;
+                    showError(e);
+                }
+            };
+            box.append(btn);
+        });
+    }
+    el('useRecommended').onclick = async () => {
+        showError(null);
+        const s = ollamaService();
+        if (!s) {
+            el('recommendStatus').textContent = 'The recommended set-up runs on Ollama, on your own computer. Set up Ollama in Settings → AI Screening Assistant (Test & Save) first, then come back.';
+            return;
+        }
+        el('recommendStatus').textContent = 'Checking which models Ollama has...';
+        try { showRecommendStatus(s, applyRecommended(s, await ollamaModels(s))); }
+        catch (e) { el('recommendStatus').textContent = e.message; }
+    };
+    document.querySelectorAll('[data-test]').forEach(b => { b.onclick = () => testAgent(b.dataset.test); });
+    // Once saved, the agents fold into one line; "Change agents" opens the form again.
+    let editingAgents = false;
+    function renderAgentsSummary() {
+        const saved = overview && overview.agents;
+        const folded = !editingAgents && services.length && saved && saved.A && saved.B && savedAgentsMatchForm();
+        el('agentsSummary').style.display = folded ? '' : 'none';
+        el('agentsForm').style.display = folded ? 'none' : '';
+        el('agentsSaveRow').style.display = folded ? 'none' : '';
+        el('cancelAgents').style.display = editingAgents && saved && saved.A ? '' : 'none';
+        if (!folded) return;
+        const item = (letter, role, spec) => {
+            const box = document.createElement('span');
+            box.className = 'ag-summary-item';
+            const badge = document.createElement('span');
+            badge.className = 'ag-role-letter'; badge.textContent = letter;
+            const text = document.createElement('span');
+            text.innerHTML = `<span class="k">${role}:</span> `;
+            text.append(spec ? `${spec.model} (${spec.vendor})` : 'none');
+            box.append(badge, text);
+            return box;
+        };
+        el('agentsSummaryList').replaceChildren(item('A', 'Screener', saved.A), item('B', 'Inclusion advocate', saved.B),
+            item('C', 'Verifier', saved.C));
+    }
+    el('agentsEdit').onclick = () => { editingAgents = true; renderAgentsSummary(); };
+    el('cancelAgents').onclick = async () => {
+        editingAgents = false;
+        try { await loadAgents(); } catch (e) { showError(e); }  // back to the saved agents
+        renderAgentsSummary();
+    };
+    el('saveAgents').onclick = async () => {
+        showError(null);
+        try {
+            const body = {};
+            ['A', 'B'].forEach(agent => { body[agent] = {vendor: el('vendor' + agent).value, model: el('model' + agent).value}; });
+            if (el('vendorC').value && el('modelC').value) body.C = {vendor: el('vendorC').value, model: el('modelC').value};
+            await api('/api/agents/config', 'POST', body);
+            showToast('Agents saved.', 'success');
+            editingAgents = false;
+            await loadOverview();
+        } catch (e) { showError(e); }
+    };
+
+    // ── Privacy: online services receive titles and abstracts ─
+    function privacyOk() {
+        for (const agent of ['A', 'B', 'C']) {
+            if (agent === 'C' && !el('vendorC').value) continue;
+            const s = serviceFor(agent);
+            if (!s || isLocal(s)) continue;
+            let host = s.endpoint;
+            try { host = new URL(s.endpoint).host; } catch (e) { /* keep raw */ }
+            const key = 'rspAiPrivacyAck:' + host;
+            if (localStorage.getItem(key)) continue;
+            if (!confirm('Privacy notice\n\nAgent ' + agent + ' uses an ONLINE service (' + host + '). Paper titles, abstracts, your search query and your criteria will be sent to it and handled under its data policy.\n\nDo not continue if your review involves confidential or unpublished material; use local models instead.\n\nContinue and don\'t ask again for this service?')) return false;
+            try { localStorage.setItem(key, new Date().toISOString()); } catch (e) { /* storage unavailable */ }
+        }
+        return true;
+    }
+    function savedAgentsMatchForm() {
+        const saved = overview && overview.agents;
+        const c = el('vendorC').value ? {vendor: el('vendorC').value, model: el('modelC').value} : null;
+        const savedC = saved && saved.C ? {vendor: saved.C.vendor, model: saved.C.model} : null;
+        return !!saved && ['A', 'B'].every(a => saved[a] && saved[a].vendor === el('vendor' + a).value && saved[a].model === el('model' + a).value)
+            && JSON.stringify(c) === JSON.stringify(savedC);
+    }
+    function currentSnapshot() {
+        const a = overview.agents || {};
+        if (!a.A || !a.B) return null;
+        return {A: {vendor: a.A.vendor, model: a.A.model}, B: {vendor: a.B.vendor, model: a.B.model}, promptHash: overview.promptHash};
+    }
+    function sameSnapshot(x, y) {
+        return !!x && !!y && ['A', 'B'].every(a => x[a] && y[a] && x[a].vendor === y[a].vendor && x[a].model === y[a].model) && x.promptHash === y.promptHash;
+    }
+    function estimateText(calls, local) {
+        if (local) return `About ${calls.toLocaleString()} model calls. On local models this takes roughly ${fmtMinutes(calls * 3 / 60)} (fast GPU) to ${fmtMinutes(calls * 20 / 60)} (no GPU). Cost: free.`;
+        const tokens = calls * 700;
+        return `About ${calls.toLocaleString()} model calls (~${tokens.toLocaleString()} tokens): roughly $${(tokens * 0.15e-6).toFixed(2)}–$${(tokens * 1e-6).toFixed(2)} on small tiers; large models can cost 10–50× more.`;
+    }
+
+    // ── Calibration ──────────────────────────────────────────
+    function renderCalibration() {
+        const cal = overview.calibration;
+        ['calEmpty', 'calLabel', 'calRun', 'calResults', 'calStale', 'calResetBox'].forEach(id => { el(id).style.display = 'none'; });
+        if (!cal) { el('calEmpty').style.display = ''; return; }
+        el('calResetBox').style.display = '';
+        el('calTarget').value = Math.round((cal.target || 0.95) * 100);
+        const running = overview.job && overview.job.state === 'running' && overview.job.scope === 'calibration';
+        el('calExtend').disabled = el('calReset').disabled = !!(overview.job && overview.job.state === 'running');
+        if (cal.labelled < cal.size) {
+            el('calLabel').style.display = '';
+            labellers.cal.render();
+            return;
+        }
+        if (cal.config && cal.locked && !sameSnapshot(cal.config, currentSnapshot())) {
+            el('calStale').textContent = 'The agents, protocol or criteria changed since this calibration ran. Reset it to calibrate the current set-up.';
+            el('calStale').style.display = '';
+        }
+        if (!cal.metrics) {
+            el('calRun').style.display = '';
+            el('calRunBtn').disabled = running || busy;
+            el('calRunBtn').textContent = cal.agentsDone ? `Resume agents on the sample (${cal.size - cal.agentsDone} left)` : `Run agents on the ${cal.size} sample papers`;
+            return;
+        }
+        renderMetrics(cal.metrics);
+    }
+    // ── Blind labelling, shared by the calibration and the audit samples ──
+    function makeLabeller(prefix, kind) {
+        const L = {index: 0};
+        const block = () => overview && overview[kind];
+        L.visible = () => el(prefix + 'Label').style.display !== 'none';
+        L.render = () => {
+            const b = block();
+            L.index = Math.max(0, Math.min(L.index, b.size - 1));
+            const row = b.sample[L.index], p = row.paper || {};
+            el(prefix + 'Progress').textContent = `Paper ${L.index + 1} of ${b.size} · ${b.labelled} screened` +
+                (b.reusedFromCalibration ? ` (${b.reusedFromCalibration} carried over from your calibration labels)` : '');
+            el(prefix + 'Title').textContent = p.title || 'Untitled record';
+            const authors = Array.isArray(p.authors) ? p.authors.slice(0, 6).join(', ') + (p.authors.length > 6 ? ' et al.' : '') : (p.authors || '');
+            el(prefix + 'Meta').textContent = [authors, p.year, p.journal || p.source, p.doi].filter(Boolean).join(' | ');
+            el(prefix + 'Abstract').textContent = p.abstract || 'Abstract not available.';
+            document.querySelectorAll(`[data-for="${prefix}"]`).forEach(btn => {
+                btn.classList.toggle('active', row.human === btn.dataset.label);
+                btn.disabled = busy;
+            });
+            el(prefix + 'Prev').disabled = L.index === 0;
+            el(prefix + 'Next').disabled = L.index === b.size - 1;
+        };
+        L.label = async decision => {
+            const b = block();
+            if (!b || busy) return;
+            const row = b.sample[L.index];
+            busy = true; showError(null);
+            try {
+                overview = await api(base + '/agents/' + kind, 'POST', {action: 'label', paperId: row.paperId, decision});
+                const s = overview[kind].sample;
+                const next = s.findIndex((r, i) => i > L.index && !r.human);
+                const first = s.findIndex(r => !r.human);
+                L.index = next >= 0 ? next : (first >= 0 ? first : Math.min(L.index + 1, s.length - 1));
+            } catch (e) { showError(e); }
+            busy = false;
+            render();
+        };
+        document.querySelectorAll(`[data-for="${prefix}"]`).forEach(btn => { btn.onclick = () => L.label(btn.dataset.label); });
+        el(prefix + 'Prev').onclick = () => { L.index--; L.render(); };
+        el(prefix + 'Next').onclick = () => { L.index++; L.render(); };
+        el(prefix + 'NextOpen').onclick = () => {
+            const s = block().sample;
+            let i = s.findIndex((r, k) => k > L.index && !r.human);
+            if (i < 0) i = s.findIndex(r => !r.human);
+            if (i >= 0) { L.index = i; L.render(); }
+        };
+        return L;
+    }
+    const labellers = {cal: makeLabeller('cal', 'calibration'), aud: makeLabeller('aud', 'audit')};
+    document.addEventListener('keydown', e => {
+        if (e.target.matches('input, textarea, select')) return;
+        const active = Object.values(labellers).find(L => L.visible());
+        const decision = {i: 'include', e: 'exclude', u: 'unsure'}[e.key.toLowerCase()];
+        if (active && decision) active.label(decision);
+    });
+    el('calCreate').onclick = async () => {
+        showError(null);
+        try {
+            overview = await api(base + '/agents/calibration', 'POST', {action: 'sample', size: Number(el('calSize').value)});
+            labellers.cal.index = 0; render();
+        } catch (e) { showError(e); }
+    };
+    el('calReset').onclick = async () => {
+        if (!confirm('Reset the calibration? Your sample labels and the agents\' answers on it are deleted.')) return;
+        showError(null);
+        try { overview = await api(base + '/agents/calibration', 'POST', {action: 'reset'}); render(); }
+        catch (e) { showError(e); }
+    };
+    el('calTargetSave').onclick = async () => {
+        showError(null);
+        try { overview = await api(base + '/agents/calibration', 'POST', {action: 'target', target: Number(el('calTarget').value) / 100}); render(); }
+        catch (e) { showError(e); }
+    };
+    el('calRunBtn').onclick = async () => {
+        const cal = overview.calibration;
+        if (!savedAgentsMatchForm()) { showError(new Error('Save the agents first.')); return; }
+        if (!privacyOk()) return;
+        const left = cal.size - cal.agentsDone;
+        if (!confirm(`Run both agents on ${left} sample paper${left === 1 ? '' : 's'}?\n\n` + estimateText(left * 2, isLocal(serviceFor('A')) && isLocal(serviceFor('B'))))) return;
+        await startJob('calibration');
+    };
+
+    function renderMetrics(m) {
+        const box = el('calResults');
+        box.style.display = '';
+        const ci = m.recallCI ? ` (95% CI ${pct(m.recallCI[0])}–${pct(m.recallCI[1])})` : '';
+        let verdict;
+        if (!m.relevant) {
+            verdict = `<p class="ag-warn">You judged no paper of the sample relevant, so recall cannot be measured. Draw a larger sample.</p>`;
+        } else {
+            const cls = m.meetsTarget ? 'ag-ok' : 'ag-bad';
+            verdict = `<p class="${cls}"><strong>Recall ${pct(m.recall)}${ci}</strong> against a target of ${pct(m.target)}: the agents kept ${m.relevant - m.missed} of the ${m.relevant} papers you included or marked unsure, and would have lost ${m.missed}.` +
+                (m.meetsTarget ? '' : ' Below target: read why they excluded the papers below, sharpen the inclusion and exclusion criteria, then reset and calibrate again.') + '</p>';
+            if (m.recallCI && m.recallCI[0] < m.target)
+                verdict += `<p class="ag-hint">The lower end of the interval is below the target because the sample has only ${m.relevant} relevant papers. A larger sample narrows it.</p>`;
+        }
+        const stat = (v, k) => `<div class="ag-stat"><div class="v">${v}</div><div class="k">${k}</div></div>`;
+        let html = '<h3>Calibration results</h3>' + verdict + '<div class="ag-stats">' +
+            stat(m.n, 'papers in sample') +
+            stat(m.autoExcluded, 'excluded by both agents') +
+            stat(m.autoIncluded, 'included by both agents') +
+            stat(m.toHuman, 'would come to you') +
+            stat(pct(m.agentAgreement), 'agents agree with each other') +
+            stat(pct(m.autoIncludePrecision), 'of joint inclusions you also kept') +
+            '</div>' +
+            '<table class="ag-table"><thead><tr><th>Agent</th><th>Recall (relevant not excluded)</th><th>Specificity (your exclusions it excluded)</th><th>Same decision as you</th></tr></thead><tbody>' +
+            ['A', 'B'].map(a => `<tr><td>${AGENT_NAMES[a]}</td><td>${pct(m.perAgent[a].recall)}</td><td>${pct(m.perAgent[a].specificity)}</td><td>${pct(m.perAgent[a].agreement)}</td></tr>`).join('') +
+            '</tbody></table>';
+        if (m.conflictVotes) html += conflictVotesText(m.conflictVotes, 'the blind labels you gave these papers');
+        if (m.misses.length) {
+            html += '<h3>Papers the agents would have lost</h3><table class="ag-table"><thead><tr><th>Paper</th><th>You</th><th>Screener (A)</th><th>Inclusion advocate (B)</th></tr></thead><tbody>' +
+                m.misses.map(r => `<tr><td>${escapeHtml(r.title || '')}</td><td class="ag-nowrap">${pill(r.human)}</td>` +
+                    `<td>${escapeHtml(r.A.reason || '')}</td><td>${escapeHtml(r.B.reason || '')}</td></tr>`).join('') +
+                '</tbody></table>';
+        }
+        box.innerHTML = html;
+    }
+
+    // ── Full run ─────────────────────────────────────────────
+    // Which joint exclusions get a second look: with a verifier, every joint decision; without one, only
+    // exclusions under a criterion whose own line has an exception. A misplaced exception shows here.
+    function recheckNote() {
+        const codes = overview.exclusionCodes || [], checked = overview.checkCriteria || [];
+        if (!codes.length) return '';
+        if (overview.agents && overview.agents.C)
+            return '<p class="ag-hint">The verifier (C) re-screens every paper both agents agreed on, blind and with reasoning on; a joint exclusion it does not confirm comes to you.</p>';
+        const where = 'write it on that criterion\'s own line (&ldquo;Exception:&rdquo;, &ldquo;unless&rdquo;, &ldquo;keep it when&rdquo;)';
+        if (!checked.length)
+            return `<p class="ag-warn">None of your exclusion criteria has an exception on its own line, so a paper both agents exclude is excluded without a second look. If a criterion has an exception, ${where}: in a pilot, papers saved only by an exception were lost when joint exclusions were not re-checked.</p>`;
+        const others = codes.filter(c => !checked.includes(c));
+        return `<p class="ag-hint">When both agents exclude a paper and at least one cites <strong>${checked.map(escapeHtml).join(', ')}</strong> (the criteria with an exception on their line), each re-checks its own exclusion with reasoning on; an exclusion it does not uphold comes to you. ` +
+            (others.length ? `A joint exclusion that cites only ${others.map(escapeHtml).join(', ')} is final. ` : '') +
+            `If another criterion has an exception, ${where}.</p>`;
+    }
+    function renderFull() {
+        const st = overview.stage, info = el('fullInfo'), summary = el('fullSummary'), btn = el('fullStart');
+        const running = overview.job && overview.job.state === 'running';
+        info.innerHTML = '';
+        summary.innerHTML = '';
+        btn.style.display = '';
+        el('conflictsLink').style.display = 'none';
+        if (overview.humanTwoReviewer) {
+            info.innerHTML = '<p class="ag-warn">This run uses two-reviewer screening with human reviewers, so the agents cannot screen it.</p>';
+            btn.style.display = 'none';
+            return;
+        }
+        if (!st && overview.singleDecisions > 0) {
+            info.innerHTML = `<p class="ag-warn">This run already has ${overview.singleDecisions} title &amp; abstract decision${overview.singleDecisions === 1 ? '' : 's'} from single-reviewer screening. Agent screening needs a run without decisions: run the search again to screen it with agents.</p>`;
+            btn.style.display = 'none';
+            return;
+        }
+        const cal = overview.calibration;
+        const m = cal && cal.metrics;
+        if (!st) {
+            let note = `<p class="ag-hint">${overview.candidates.toLocaleString()} papers to screen. Each paper gets one call per agent; papers already screened are skipped, so you can stop and resume.</p>`;
+            if (!m) note += '<p class="ag-warn">No calibration yet. Without it you do not know how many relevant papers the agents lose.</p>';
+            else if (!m.meetsTarget) note += '<p class="ag-bad">The calibration is below the target recall.</p>';
+            note += recheckNote();
+            info.innerHTML = note;
+            btn.textContent = `Run agents on all ${overview.candidates.toLocaleString()} papers`;
+        } else {
+            if (!sameSnapshot(st.agents, currentSnapshot()))
+                info.innerHTML = st.pending
+                    ? '<p class="ag-warn">The agents, protocol or criteria differ from those this screening started with. Restore them to finish it, or run the search again for a fresh screening.</p>'
+                    : '<p class="ag-hint">The agents, protocol or criteria have changed since this screening ran (for example new rules or worked examples). This screening keeps what it ran with; a new screening uses the current set-up.</p>';
+            const stat = (v, k) => `<div class="ag-stat"><div class="v">${v.toLocaleString()}</div><div class="k">${k}</div></div>`;
+            const verifier = st.agents && st.agents.C ? ` · Verifier (C): ${escapeHtml(st.agents.C.model)}` : '';
+            const statWarn = (v, k) => `<div class="ag-stat${v ? ' attention' : ''}"><div class="v">${v.toLocaleString()}</div><div class="k">${k}</div></div>`;
+            const details = [];
+            if (st.ruleExcluded) details.push(`<li><strong>${st.ruleExcluded}</strong> of the exclusions were made by fixed rules on the metadata (earlier versions, other languages, editorials), before the agents.</li>`);
+            if (st.verifiedExclusions || st.exclusionsNotUpheld) details.push(`<li>The verifier (C) confirmed <strong>${st.verifiedExclusions || 0}</strong> joint exclusion${st.verifiedExclusions === 1 ? '' : 's'} and did not confirm <strong>${st.exclusionsNotUpheld || 0}</strong>, which came to you.</li>`);
+            if (st.verifiedInclusions || st.inclusionsNotUpheld) details.push(`<li>The verifier (C) confirmed <strong>${st.verifiedInclusions || 0}</strong> joint inclusion${st.verifiedInclusions === 1 ? '' : 's'} and excluded <strong>${st.inclusionsNotUpheld || 0}</strong>, which came to you instead of going to full text.</li>`);
+            if (st.agreement) details.push(`<li>Agreement between the agents before adjudication, on include vs exclude: <strong>${st.agreement.agree}</strong> of ${st.agreement.n} papers, Cohen's κ = <strong>${Number(st.agreement.kappa).toFixed(2)}</strong> (unsure counts as include).` +
+                (st.agreement.jointExclusions ? ` Of the ${st.agreement.jointExclusions} papers both excluded, ${st.agreement.samePrimaryCode} have the same primary code and ${st.agreement.sharedCode} share at least one code.` : '') +
+                (st.codeConflicts ? ` <strong>${st.codeConflicts}</strong> joint exclusion${st.codeConflicts === 1 ? ' has' : 's have'} different primary codes: the decision is agreed and it is recorded under the first shared code (shown on the paper).` : '') + '</li>');
+            if (st.auditReversed) details.push(`<li>Your audit reversed <strong>${st.auditReversed}</strong> joint exclusion${st.auditReversed === 1 ? '' : 's'}: they go on to full text.</li>`);
+            summary.innerHTML = `<p class="ag-hint">Reviewers: ${st.reviewers.map(r => escapeHtml(agentLabel(r))).join(' · ')}${verifier}</p><div class="ag-stats">` +
+                stat(st.total, 'papers') + stat(st.agreedExclude, 'excluded by both') + stat(st.agreedInclude, 'included by both') +
+                statWarn(st.conflicts, 'conflicts for you') + stat(st.adjudicated, 'decided by you') + stat(st.pending, 'not screened yet') +
+                '</div>' + (details.length ? `<ul class="ag-details">${details.join('')}</ul>` : '') +
+                (st.conflictVotesVsYou ? conflictVotesText(st.conflictVotesVsYou, 'your decisions') :
+                 st.conflictVotes ? `<p class="ag-hint">The verifier (C) voted on ${st.conflictVotes} conflict${st.conflictVotes === 1 ? '' : 's'}. Its votes are hidden while you decide; once you have decided conflicts, RSP compares them with your decisions here.</p>` : '');
+            btn.textContent = `Resume: screen the remaining ${st.pending.toLocaleString()} papers`;
+            btn.disabled = !st.pending;
+            btn.style.display = st.pending ? '' : 'none';  // nothing left to run: the job card says the agents finished
+            if (st.adjudicated) {
+                summary.innerHTML += `<p class="ag-hint">Your decisions on these conflicts can teach the agents how you read the criteria: <button type="button" class="btn btn-neutral btn-sm" id="makeExamples">Use my ${st.adjudicated} decision${st.adjudicated === 1 ? '' : 's'} as worked examples</button> They are added to the Review Protocol (E1, E2, …) and sent to the agents in the next screenings.</p>`;
+            }
+            if (st.conflicts || st.adjudicated) {
+                el('conflictsLink').style.display = '';
+                el('conflictsLink').textContent = `Resolve conflicts (${st.conflicts})`;
+                summary.innerHTML += `<p><a class="btn btn-primary btn-sm" href="${el('conflictsLink').href}">Resolve ${st.conflicts} conflict${st.conflicts === 1 ? '' : 's'}</a></p>`;
+            }
+        }
+        if (running) btn.disabled = true;
+        else if (!st) btn.disabled = busy;
+    }
+    document.addEventListener('click', async event => {
+        if (!event.target || event.target.id !== 'makeExamples') return;
+        const button = event.target;
+        if (!confirm('Add your decisions on this run\'s conflicts to the Review Protocol as worked examples for the agents?\n\nThey change what the agents receive, so a screening already running with these agents cannot be resumed afterwards.')) return;
+        button.disabled = true;
+        try {
+            const out = await api('/api/protocol/examples', 'POST', {runId, searchId: searchId || undefined});
+            showToast(out.added ? `${out.added} worked example${out.added === 1 ? '' : 's'} added to the protocol (${out.examples} in all).` : 'These decisions are already worked examples.', 'success');
+            await loadOverview();
+        } catch (e) { showError(e); button.disabled = false; }
+    });
+    el('fullStart').onclick = async () => {
+        if (!savedAgentsMatchForm()) { showError(new Error('Save the agents first.')); return; }
+        if (!privacyOk()) return;
+        const st = overview.stage;
+        const left = st ? st.pending : overview.candidates;
+        const m = overview.calibration && overview.calibration.metrics;
+        let msg = `Run both agents on ${left.toLocaleString()} paper${left === 1 ? '' : 's'}?\n\n` +
+            estimateText(left * 2, isLocal(serviceFor('A')) && isLocal(serviceFor('B'))) +
+            '\n\nPapers both agents exclude are excluded without coming to you.';
+        if (!st) msg += '\n\nThis turns on two-reviewer screening for this run with the agents as reviewers. It cannot be undone.';
+        if (!m) msg += '\n\nWARNING: you have not calibrated the agents.';
+        else if (!m.meetsTarget) msg += '\n\nWARNING: the calibration is below the target recall.';
+        if (!confirm(msg)) return;
+        await startJob('full');
+    };
+
+    // ── Audit of the papers both agents excluded ─────────────
+    function renderAudit() {
+        const st = overview.stage, au = overview.audit;
+        ['audUnavailable', 'audEmpty', 'audLabel', 'audResults', 'audResetBox'].forEach(id => { el(id).style.display = 'none'; });
+        el('auditCard').style.display = st && au ? '' : 'none';
+        if (!st || !au) return;
+        const running = overview.job && overview.job.state === 'running';
+        if (!au.exists) {
+            let why = '';
+            if (running || st.pending) why = `The audit becomes available once the agents have screened every paper (${st.pending.toLocaleString()} left).`;
+            else if (!au.population) why = 'The agents excluded no paper together, so there is nothing to audit.';
+            if (why) { el('audUnavailable').textContent = why; el('audUnavailable').style.display = ''; return; }
+            el('audEmpty').style.display = '';
+            if (!el('audSize').value) el('audSize').value = Math.min(au.defaultSize, au.population);
+            el('audSize').max = au.population;
+            el('audPopulation').textContent = `of the ${au.population.toLocaleString()} papers both agents excluded`;
+            return;
+        }
+        el('audResetBox').style.display = '';
+        el('audExtendBox').style.display = au.size < au.population ? '' : 'none';
+        const complete = au.labelled >= au.size;
+        el('audReview').style.display = complete ? '' : 'none';
+        if (!complete || auditReview) {
+            el('audLabel').style.display = '';
+            el('audReview').textContent = 'Show audit results';
+            labellers.aud.render();
+            return;
+        }
+        el('audReview').textContent = 'Review your audit decisions';
+        renderAuditResults(au.metrics);
+    }
+    function renderAuditResults(m) {
+        const box = el('audResults');
+        box.style.display = '';
+        const upper = (m.upper * 100).toFixed(m.upper < 0.1 ? 1 : 0) + '%';
+        let html = '<h3>Audit results</h3>';
+        const all = !m.unaudited;
+        if (!m.found) {
+            html += all
+                ? `<p class="ag-ok"><strong>You audited all ${m.population.toLocaleString()} papers both agents excluded and found none relevant.</strong></p>`
+                : `<p class="ag-ok"><strong>None of the ${m.n} audited exclusions was relevant.</strong> With 95% confidence, fewer than ${upper} of the papers both agents excluded are relevant: at most about ${m.maxRemaining.toLocaleString()} of the ${m.unaudited.toLocaleString()} you did not audit.</p>` +
+                  '<p class="ag-hint">To tighten this bound, reset and audit a larger sample.</p>';
+        } else {
+            const one = m.found === 1;
+            html += `<p class="ag-bad"><strong>You found ${m.found} relevant or unsure paper${one ? '' : 's'} among ${m.n} audited exclusions (${pct(m.rate)}).</strong> ` +
+                `${one ? 'It has' : 'They have'} been sent on to full-text screening. ` +
+                (all ? 'You audited every paper both agents excluded, so none of these remains excluded. '
+                     : `Among the ${m.unaudited.toLocaleString()} excluded papers you did not audit, about ${m.estimatedRemaining.toLocaleString()} may still be relevant (up to ${m.maxRemaining.toLocaleString()} with 95% confidence). `) +
+                'Read the agents\' reasons below; a high share means the agents misread the criteria, so sharpen them and screen the run again' + (all ? '.' : ', or audit a larger sample.') + '</p>';
+            html += '<table class="ag-table"><thead><tr><th>Paper</th><th>You</th><th>Screener (A)</th><th>Inclusion advocate (B)</th></tr></thead><tbody>' +
+                m.foundPapers.map(r => `<tr><td>${escapeHtml(r.title || '')}</td><td class="ag-nowrap">${pill(r.human)}</td>` +
+                    `<td>${escapeHtml(r.reasons.A || '')}</td><td>${escapeHtml(r.reasons.B || '')}</td></tr>`).join('') +
+                '</tbody></table>';
+        }
+        box.innerHTML = html;
+    }
+    el('audCreate').onclick = async () => {
+        showError(null);
+        try {
+            overview = await api(base + '/agents/audit', 'POST', {action: 'sample', size: Number(el('audSize').value)});
+            labellers.aud.index = 0; auditReview = false; render();
+        } catch (e) { showError(e); }
+    };
+    el('audReset').onclick = async () => {
+        if (!confirm('Reset the audit? Your audit decisions are deleted, and papers you sent on to full text return to the agents\' exclusion.')) return;
+        showError(null);
+        try { overview = await api(base + '/agents/audit', 'POST', {action: 'reset'}); auditReview = false; el('audSize').value = ''; render(); }
+        catch (e) { showError(e); }
+    };
+    el('audReview').onclick = () => { auditReview = !auditReview; render(); };
+    async function extendSample(kind, labeller, size) {
+        showError(null);
+        try {
+            overview = await api(base + '/agents/' + kind, 'POST', {action: 'extend', size: Number(size)});
+            const first = overview[kind].sample.findIndex(r => !r.human);
+            labeller.index = first >= 0 ? first : 0;
+            auditReview = false;
+            render();
+        } catch (e) { showError(e); }
+    }
+    el('calExtend').onclick = () => extendSample('calibration', labellers.cal, el('calExtendSize').value);
+    el('audExtend').onclick = () => extendSample('audit', labellers.aud, el('audExtendSize').value);
+
+    // ── Jobs ─────────────────────────────────────────────────
+    async function startJob(scope) {
+        busy = true; showError(null);
+        try {
+            await api(base + '/agents/run', 'POST', {scope});
+            await loadOverview();
+        } catch (e) { showError(e); }
+        busy = false;
+        render();
+    }
+    el('jobCancel').onclick = async () => {
+        try { await api(base + '/agents/cancel', 'POST', {}); el('jobCancel').disabled = true; }
+        catch (e) { showError(e); }
+    };
+    function renderJob() {
+        const job = overview.job;
+        if (!job) { el('jobBox').style.display = 'none'; return; }
+        el('jobBox').style.display = '';
+        const pctDone = job.total ? Math.round(job.done / job.total * 100) : 100;
+        el('jobBar').style.width = pctDone + '%';
+        const what = job.scope === 'calibration' ? 'the calibration sample' : 'all papers';
+        const titles = {running: `Agents screening ${what}`, done: `Agents finished ${what}`,
+            cancelled: `Agents stopped (${what})`, error: 'Agents stopped with an error'};
+        el('jobTitle').textContent = titles[job.state] || 'Agents';
+        el('jobText').textContent = `${job.done.toLocaleString()} of ${job.total.toLocaleString()} papers (${pctDone}%)` +
+            (job.errorCount ? ` · ${job.errorCount} with errors (start again to retry them)` : '') +
+            (job.message ? ' · ' + job.message : '');
+        el('jobCancel').style.display = job.state === 'running' ? '' : 'none';
+        el('jobCancel').disabled = !!job.cancelRequested;
+        el('jobErrors').replaceChildren(...(job.errors || []).map(t => { const li = document.createElement('li'); li.textContent = t; return li; }));
+    }
+    function schedulePoll() {
+        clearTimeout(pollTimer);
+        if (overview && overview.job && overview.job.state === 'running')
+            pollTimer = setTimeout(async () => { await loadOverview(); }, 3000);
+    }
+
+    function conflictVotesText(v, against) {
+        const cls = v.wrongExclusions ? 'ag-bad' : 'ag-ok';
+        return `<p class="${cls}"><strong>Verifier (C) on the conflicts</strong> (vote recorded, never used): on ${v.n} conflict${v.n === 1 ? '' : 's'} it agreed with ${against} ${v.agree} time${v.agree === 1 ? '' : 's'}. ` +
+            `If it broke the ties, it would have excluded ${v.wrongExclusions} paper${v.wrongExclusions === 1 ? '' : 's'} you kept (lost studies) and sent ${v.wrongInclusions} you excluded to full text.` +
+            (v.unsure ? ` It was unsure on ${v.unsure}.` : '') + '</p>';
+    }
+    // ── Where you are: one step bar for the whole procedure ──
+    function stepStates() {
+        const o = overview, st = o.stage, cal = o.calibration, au = o.audit;
+        const running = o.job && o.job.state === 'running';
+        const agentsOk = !!(o.agents && o.agents.A && o.agents.A.model && o.agents.B && o.agents.B.model);
+        const calDone = !!(cal && cal.metrics);
+        const calStarted = !!(cal && cal.exists !== false && cal.sample && cal.sample.length);
+        const runDone = !!(st && !st.pending);
+        const conflictsLeft = st ? st.conflicts : null;
+        const auditDone = !!(au && au.metrics);
+        return [
+            {key: 'agents', title: 'Agents', done: agentsOk, sub: agentsOk ? 'Saved' : 'Choose the models', target: 'agentsCard'},
+            {key: 'cal', title: 'Calibration', done: calDone, sub: calDone ? `Recall ${pct(cal.metrics.recall)}` : calStarted ? `${cal.labelled || 0} of ${cal.size} screened` : 'Recommended: screen a sample', target: 'calCard', optional: true},
+            {key: 'run', title: 'Run on all papers', done: runDone, sub: running ? 'Running…' : runDone ? `${st.total} papers screened` : st ? `${st.pending} papers left` : 'Not started', target: 'fullCard'},
+            {key: 'conflicts', title: 'Conflicts', done: runDone && conflictsLeft === 0, sub: !st ? 'After the run' : conflictsLeft ? `${conflictsLeft} for you to decide` : runDone ? 'All decided' : 'After the run', target: 'conflicts'},
+            {key: 'audit', title: 'Audit', done: auditDone, sub: auditDone ? `${au.metrics.found} of ${au.metrics.n} relevant` : au && au.exists ? `${au.labelled} of ${au.size} screened` : runDone ? 'Check the joint exclusions' : 'After the run', target: 'auditCard'},
+        ];
+    }
+    function goToStep(step) {
+        if (step.target === 'conflicts') { location.href = el('conflictsLink').href; return; }
+        const node = el(step.target);
+        if (node && node.style.display !== 'none') node.scrollIntoView({behavior: 'smooth', block: 'start'});
+    }
+    function renderSteps() {
+        const steps = stepStates();
+        const running = overview.job && overview.job.state === 'running';
+        // The current step: the first one not done (calibration may be skipped once the run has started).
+        let current = steps.find(s => !s.done && !(s.optional && overview.stage));
+        if (running) current = steps.find(s => s.key === 'run');
+        el('steps').replaceChildren(...steps.map((s, i) => {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'ag-step' + (s.done ? ' done' : '') + (current === s ? ' current' : '');
+            b.innerHTML = `<span class="n">${s.done ? '✓' : i + 1}</span><span><span class="t">${s.title}</span><span class="s" style="display:block;">${escapeHtml(s.sub)}</span></span>`;
+            b.onclick = () => goToStep(s);
+            return b;
+        }));
+        el('steps').style.display = '';
+        const hints = {
+            agents: 'Choose a service and a model for each agent, then save.',
+            cal: 'Create a random sample and screen it yourself (I / U / E), then run the agents on it.',
+            run: running ? 'The agents are screening the papers; you can leave this page and come back.' : 'Run the agents on all papers.',
+            conflicts: 'Decide the papers the agents did not settle.',
+            audit: 'Screen a random sample of the papers both agents excluded.',
+        };
+        const box = el('nextStep');
+        if (!current) { box.innerHTML = '<span>All steps are done. The decisions are in the run; export the replication package from the PRISMA page.</span>'; box.style.display = ''; return; }
+        box.innerHTML = `<span><strong>Next:</strong> ${hints[current.key]}</span>`;
+        if (!running) {
+            const go = document.createElement('button');
+            go.type = 'button'; go.className = 'btn btn-primary btn-sm';
+            go.textContent = current.key === 'conflicts' ? 'Resolve conflicts' : 'Go to this step';
+            go.onclick = () => goToStep(current);
+            box.appendChild(go);
+        }
+        box.style.display = '';
+    }
+    function render() {
+        if (!overview) return;
+        renderAgentsSummary();
+        el('status').textContent = `Run: "${overview.query}" · ${overview.candidates.toLocaleString()} papers for title & abstract screening` +
+            (overview.ambiguous ? ` (${overview.ambiguous} without a unique DOI or title cannot be screened)` : '') + '.';
+        const nRules = overview.rulings || 0, fromRun = overview.rulingsFromThisRun || 0;
+        const nEx = overview.examples || 0, exRun = overview.examplesFromThisRun || 0;
+        const info = [];
+        if (nRules) info.push(`The protocol has ${nRules} screening rule${nRules === 1 ? '' : 's'} (R1, R2, …); the agents apply them.`);
+        if (nEx) info.push(`The agents also get ${nEx} worked example${nEx === 1 ? '' : 's'} (E1, E2, …): papers you decided, with your criterion and note.`);
+        if (info.length) info.push('Edit them in the Review Protocol on the PRISMA page.');
+        el('rulesInfo').textContent = info.join(' ');
+        el('rulesInfo').style.display = info.length ? '' : 'none';
+        const warn = [];
+        if (fromRun) warn.push(`${fromRun} of these rules came from papers of this run.`);
+        if (exRun) warn.push(`${exRun} of the worked examples are papers of this run.`);
+        if (warn.length) warn.push('Running the agents again on this run would look better than it is on those papers: measure the effect on a new search, or leave those papers out when you compare.');
+        el('rulesWarn').textContent = warn.join(' ');
+        el('rulesWarn').style.display = warn.length ? '' : 'none';
+        renderJob();
+        renderSteps();
+        renderCalibration();
+        renderFull();
+        renderAudit();
+    }
+    async function loadOverview() {
+        try {
+            overview = await api(base + '/agents');
+            render();
+        } catch (e) { el('status').textContent = 'Could not load this run: ' + e.message; }
+        schedulePoll();
+    }
+    (async function init() {
+        if (!runId) { el('status').textContent = 'Open this page from the Screening page of a saved run.'; return; }
+        try { await loadAgents(); } catch (e) { showError(e); }
+        await loadOverview();
+    })();
+</script>
+{% endblock %}

@@ -225,7 +225,9 @@
                 <li>Validate completeness using known reference papers</li>
                 <li>Extend the result set with forward/backward citation snowballing (OpenAlex)</li>
                 <li>Screen titles &amp; abstracts manually — with optional AI suggestions from a local or online model (human-in-the-loop)</li>
+                <li>Let two AI agents screen titles &amp; abstracts as the two reviewers and decide only where they disagree, with a blind calibration before the run and an audit of the papers both agents excluded after it</li>
                 <li>Record full-text decisions and reasons per run, with optional two-reviewer screening and adjudication in either stage</li>
+                <li>Record each exclusion with every criterion code that applies; PRISMA counts it under its primary code (the first in the protocol's order)</li>
                 <li>Capture a Review Protocol (research questions, registration, methods) that supplies evidence for PRISMA items</li>
                 <li>Auto-generate PRISMA 2020 flow diagrams and evidence checklists</li>
                 <li>See per database whether retrieval was complete, partial or failed — never a silent 0 — with a per-database search log exported alongside the results</li>
@@ -657,6 +659,7 @@
                 <li><code>ALL (AND)</code> — paper must contain <em>every</em> listed term (default)</li>
                 <li><code>ANY (OR)</code> — paper must contain <em>at least one</em> of the listed terms</li>
             </ul>
+            <p><strong>OR groups:</strong> separate alternatives with <code>|</code> inside one entry, and the entry matches when any alternative does. With <code>ALL</code> this expresses "one term from each group", the eligibility filter many protocols apply after export. Example: <code>LLM | LLMs | "large language model" | "large language models", "assurance case" | "assurance cases" | "safety case" | "safety cases"</code> keeps a paper only if it names an LLM <em>and</em> an assurance or safety case. List plural forms explicitly: matching is whole-word. The same groups work in Exclude Terms.</p>
 
             <h3>Exclude Terms <span style="display:inline-block;background:#fff1f2;border:1px solid #fca5a5;color:#b91c1c;font-size:0.75rem;font-weight:700;padding:0.1rem 0.4rem;border-radius:4px;vertical-align:middle;">red</span></h3>
             <p>Keywords separated by commas or one per line. Papers whose <strong>title, abstract or author keywords</strong> match these terms are <strong>removed</strong>. The same case-insensitive, whole-word matching as Include Terms applies.</p>
@@ -876,7 +879,8 @@
             <p>The <strong>Screening</strong> page provides a structured Title &amp; Abstract screening workflow. It lets you review papers one by one and record an <strong>Include</strong>, <strong>Exclude</strong>, or <strong>Unsure</strong> decision for each — the standard first screening step in a Systematic Literature Review.</p>
 
             <div class="illustration">
-                <svg width="660" height="228" viewBox="0 0 660 228">
+                <svg width="660" height="296" viewBox="0 0 660 296" role="img" aria-labelledby="screeningFigureTitle">
+                    <title id="screeningFigureTitle">Example Title and Abstract screening page with an exclusion being recorded</title>
                     <!-- run picker card -->
                     <rect x="20" y="10" width="620" height="80" rx="8" fill="#fff" stroke="#e2e8f0" stroke-width="1.5"/>
                     <text x="40" y="34" font-size="11" font-weight="600" fill="#2c3e50">Title &amp; Abstract Screening</text>
@@ -889,7 +893,7 @@
                     <text x="469" y="81" text-anchor="middle" font-size="8.5" font-weight="600" fill="#475569">Use Last Search (memory)</text>
 
                     <!-- decision panel -->
-                    <rect x="20" y="103" width="620" height="112" rx="8" fill="#fff" stroke="#e2e8f0" stroke-width="1.5"/>
+                    <rect x="20" y="103" width="620" height="182" rx="8" fill="#fff" stroke="#e2e8f0" stroke-width="1.5"/>
                     <text x="40" y="124" font-size="10" font-weight="600" fill="#2c3e50">Paper 3 / 42</text>
                     <text x="400" y="124" font-size="9" fill="#888">← Prev  |  Next →</text>
                     <rect x="540" y="112" width="84" height="16" rx="5" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
@@ -898,23 +902,44 @@
                     <text x="40" y="153" font-size="8.5" fill="#6b7280">Smith, J. et al. · 2023 · ICSE</text>
                     <!-- AI suggestion box (shown when the assistant is enabled) -->
                     <rect x="40" y="160" width="584" height="20" rx="5" fill="#f5f3ff" stroke="#c4b5fd" stroke-width="1"/>
-                    <text x="48" y="173" font-size="8" fill="#4c1d95"><tspan font-weight="700">AI suggests: Include</tspan> (confidence 88%) — directly addresses the review topic</text>
+                    <text x="48" y="173" font-size="8" fill="#4c1d95"><tspan font-weight="700">AI suggests: Exclude</tspan> (confidence 81%) — a literature survey, not a primary study</text>
                     <rect x="540" y="162.5" width="76" height="15" rx="4" fill="#2563eb"/>
                     <text x="578" y="173" text-anchor="middle" font-size="7.5" font-weight="600" fill="#fff">Accept suggestion</text>
-                    <!-- decision buttons -->
-                    <rect x="40" y="188" width="90" height="18" rx="5" fill="#16a34a"/>
-                    <text x="85" y="201" text-anchor="middle" font-size="8.5" font-weight="700" fill="#fff">Include</text>
-                    <rect x="138" y="188" width="90" height="18" rx="5" fill="#dc2626"/>
-                    <text x="183" y="201" text-anchor="middle" font-size="8.5" font-weight="700" fill="#fff">Exclude</text>
-                    <rect x="236" y="188" width="90" height="18" rx="5" fill="#d97706"/>
-                    <text x="281" y="201" text-anchor="middle" font-size="8.5" font-weight="700" fill="#fff">? Unsure</text>
+                    <!-- decision buttons: outlined until chosen; the chosen one is filled, ringed and marked Selected -->
+                    <rect x="40" y="188" width="132" height="20" rx="5" fill="#fff" stroke="#86efac" stroke-width="2"/>
+                    <text x="106" y="201.5" text-anchor="middle" font-size="8.5" font-weight="700" fill="#16a34a">Include</text>
+                    <rect x="180" y="188" width="132" height="20" rx="5" fill="#fff" stroke="#fcd34d" stroke-width="2"/>
+                    <text x="246" y="201.5" text-anchor="middle" font-size="8.5" font-weight="700" fill="#d97706">? Unsure</text>
+                    <rect x="317" y="185" width="142" height="26" rx="7" fill="none" stroke="#fca5a5" stroke-width="3"/>
+                    <rect x="320" y="188" width="136" height="20" rx="5" fill="#dc2626"/>
+                    <text x="364" y="201.5" text-anchor="middle" font-size="8.5" font-weight="700" fill="#fff">Exclude</text>
+                    <rect x="394" y="192" width="54" height="12" rx="6" fill="#fff" fill-opacity="0.25"/>
+                    <text x="421" y="200.5" text-anchor="middle" font-size="7" font-weight="700" fill="#fff">✓ Selected</text>
                     <!-- right side action buttons -->
-                    <rect x="490" y="188" width="70" height="18" rx="5" fill="#dc2626"/>
-                    <text x="525" y="201" text-anchor="middle" font-size="8" font-weight="600" fill="#fff">Reset All</text>
-                    <rect x="568" y="188" width="72" height="18" rx="5" fill="#7c3aed"/>
-                    <text x="604" y="201" text-anchor="middle" font-size="8" font-weight="600" fill="#fff">Export CSV</text>
+                    <rect x="490" y="188" width="70" height="20" rx="5" fill="#dc2626"/>
+                    <text x="525" y="201.5" text-anchor="middle" font-size="8" font-weight="600" fill="#fff">Reset All</text>
+                    <rect x="566" y="188" width="58" height="20" rx="5" fill="#7c3aed"/>
+                    <text x="595" y="201.5" text-anchor="middle" font-size="8" font-weight="600" fill="#fff">Export CSV</text>
+                    <!-- reason row: coded exclusion criteria from the Review Protocol -->
+                    <text x="40" y="230" font-size="8.5" font-weight="600" fill="#475569">Reason:</text>
+                    <rect x="80" y="220" width="168" height="16" rx="4" fill="#fff" stroke="#e2e8f0"/>
+                    <rect x="86" y="224" width="8" height="8" rx="1.5" fill="#fff" stroke="#94a3b8"/>
+                    <text x="100" y="231.5" font-size="8" fill="#1e293b">EC1 — Outside the time window</text>
+                    <rect x="256" y="220" width="168" height="16" rx="4" fill="#fef2f2" stroke="#dc2626" stroke-width="1.2"/>
+                    <rect x="262" y="224" width="8" height="8" rx="1.5" fill="#2563eb"/>
+                    <polyline points="263.5,228 265.5,230 268.5,226" fill="none" stroke="#fff" stroke-width="1.3"/>
+                    <text x="276" y="231.5" font-size="8" font-weight="700" fill="#1e293b">EC2 — Not a primary study</text>
+                    <rect x="432" y="220" width="192" height="16" rx="4" fill="#fef2f2" stroke="#fca5a5"/>
+                    <rect x="438" y="224" width="8" height="8" rx="1.5" fill="#2563eb"/>
+                    <polyline points="439.5,228 441.5,230 444.5,226" fill="none" stroke="#fff" stroke-width="1.3"/>
+                    <text x="452" y="231.5" font-size="8" fill="#1e293b">EC4 — No empirical evaluation</text>
+                    <text x="80" y="249" font-size="7.5" fill="#64748b">Primary code, counted in PRISMA (the first in the protocol's order): EC2. Also applies: EC4.</text>
+                    <rect x="80" y="257" width="460" height="18" rx="4" fill="#fff" stroke="#cbd5e1"/>
+                    <text x="88" y="269" font-size="8" fill="#94a3b8">Note (optional; required when no criterion is ticked)</text>
+                    <rect x="548" y="257" width="76" height="18" rx="5" fill="#2563eb"/>
+                    <text x="586" y="269.5" text-anchor="middle" font-size="8.5" font-weight="600" fill="#fff">Confirm</text>
                 </svg>
-                <div class="caption">Figure 9: Screening page — run picker (top card) and the decision panel with Include / Exclude / Unsure buttons. The purple AI suggestion box and "Ask AI" button appear only when the AI Screening Assistant is enabled in Settings.</div>
+                <div class="caption">Figure 9: Screening page — run picker (top card) and the decision panel. The decision buttons stay outlined until you choose; the chosen one is filled and marked ✓ Selected. Exclude opens the Reason row: with coded exclusion criteria in the Review Protocol, tick every criterion that applies (the first in the protocol's order is the primary code). The purple AI suggestion box and "Ask AI" button appear only when the AI Screening Assistant is enabled in Settings.</div>
             </div>
 
             <h3>Loading papers to screen:</h3>
@@ -923,13 +948,14 @@
                 <li><strong class="lbl lbl-blue">Open Selected Run</strong> — Choose a saved run from the dropdown and click to load it. This loads the filtered paper list from that saved snapshot.</li>
                 <li><strong class="lbl lbl-grey">Use Last Search (memory)</strong> — Loads papers from the most recent search held in your browser's memory (no saved run required).</li>
             </ul>
+            <p>Once a saved or ad-hoc run is open, the toolbar above the progress bar also links to <strong>Full-text screening</strong>, <strong>Two-reviewer screening</strong> and <strong>AI agents</strong> for that run (see below).</p>
 
             <h3>Making screening decisions:</h3>
             <div class="step-grid">
                 <div><span class="step-num">1</span></div>
                 <div class="step-text">Each paper is shown with its title, authors, year, venue, and abstract. Review each paper's title and abstract carefully.</div>
                 <div><span class="step-num">2</span></div>
-                <div class="step-text">Click one of the three decision buttons: <strong class="lbl lbl-green"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;margin-right:0.25em"><circle cx="8" cy="8" r="6"/><polyline points="5,8 7,10 11,6"/></svg> Include</strong>, <strong class="lbl lbl-red"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;margin-right:0.25em"><circle cx="8" cy="8" r="6"/><line x1="5.5" y1="5.5" x2="10.5" y2="10.5"/><line x1="10.5" y1="5.5" x2="5.5" y2="10.5"/></svg> Exclude</strong>, or <strong class="lbl lbl-orange">? Unsure</strong>. The active decision is highlighted with a deeper colour. Include and Unsure are recorded immediately; <strong>Exclude</strong> opens a <em>Reason</em> row — pick a preset (or <em>Custom reason…</em>) and click <strong>Confirm</strong>. Full-text exclusions and their reasons are recorded separately for PRISMA item 16b.</div>
+                <div class="step-text">Click one of the three decision buttons: <strong class="lbl lbl-green"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;margin-right:0.25em"><circle cx="8" cy="8" r="6"/><polyline points="5,8 7,10 11,6"/></svg> Include</strong>, <strong class="lbl lbl-orange">? Unsure</strong> or <strong class="lbl lbl-red"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;margin-right:0.25em"><circle cx="8" cy="8" r="6"/><line x1="5.5" y1="5.5" x2="10.5" y2="10.5"/><line x1="10.5" y1="5.5" x2="5.5" y2="10.5"/></svg> Exclude</strong>. The buttons stay outlined until you choose; the chosen one is filled, ringed and marked <strong>✓ Selected</strong>. Include and Unsure are recorded immediately; <strong>Exclude</strong> opens a <em>Reason</em> row. If your Review Protocol has coded exclusion criteria (EC1, EC2, …), tick every criterion that applies: the first ticked in the protocol's order is the <strong>primary code</strong> that PRISMA counts, and the others are kept as also applying; the note is optional unless no criterion is ticked. Without coded criteria, pick a preset reason (or <em>Custom reason…</em>). Then click <strong>Confirm</strong>. Full-text exclusions and their reasons are recorded separately for PRISMA item 16b.</div>
                 <div><span class="step-num">3</span></div>
                 <div class="step-text">Navigate with the <strong>← Prev</strong> / <strong>Next →</strong> buttons, jump to the next undecided paper with <strong>Next Unscreened</strong>, or type a number in <strong>Go to</strong>. A progress bar with included / excluded / unsure / unscreened counts tracks where you are.</div>
                 <div><span class="step-num">4</span></div>
@@ -950,11 +976,11 @@
             </div>
 
             <h3>Full-text screening:</h3>
-            <p>Open <strong>Full-text screening</strong> from a run in Results, its T&amp;A screen, or its PRISMA page. Only papers included in that run's server-saved title and abstract screening are candidates; browser-memory screening alone cannot supply candidates. Open each report, select Include, Exclude, Not retrieved or Unsure, and save. Exclusions and non-retrieval require a reason. Pending and unsure reports remain distinct from included reports.</p>
+            <p>Open <strong>Full-text screening</strong> from a run in Results, its T&amp;A screen, or its PRISMA page. Only papers included in that run's server-saved title and abstract screening are candidates; browser-memory screening alone cannot supply candidates. Open each report, select Include, Exclude, Not retrieved or Unsure, and save. An exclusion needs at least one ticked exclusion criterion or a written reason; a report not retrieved needs a reason. Pending and unsure reports remain distinct from included reports.</p>
             <div class="illustration">
-                <svg width="660" height="250" viewBox="0 0 660 250" role="img" aria-labelledby="fullTextFigureTitle">
-                    <title id="fullTextFigureTitle">Example full-text screening page</title>
-                    <rect x="10" y="8" width="640" height="234" rx="8" fill="#f1f5f9" stroke="#e2e8f0"/>
+                <svg width="660" height="292" viewBox="0 0 660 292" role="img" aria-labelledby="fullTextFigureTitle">
+                    <title id="fullTextFigureTitle">Example full-text screening page with an exclusion being recorded</title>
+                    <rect x="10" y="8" width="640" height="276" rx="8" fill="#f1f5f9" stroke="#e2e8f0"/>
                     <text x="30" y="32" font-size="14" font-weight="700" fill="#1e293b">Full-text screening</text>
                     <text x="30" y="51" font-size="10" fill="#475569">Candidates: included at title and abstract screening in this run</text>
                     <text x="30" y="72" font-size="10" fill="#475569">Previous</text>
@@ -964,13 +990,29 @@
                     <rect x="30" y="83" width="600" height="54" rx="7" fill="#fff" stroke="#e2e8f0"/>
                     <text x="45" y="104" font-size="11" font-weight="700" fill="#1e293b">Example report</text>
                     <text x="45" y="123" font-size="10" fill="#2563eb">Open report</text>
-                    <rect x="30" y="146" width="600" height="84" rx="7" fill="#fff" stroke="#e2e8f0"/>
-                    <text x="45" y="165" font-size="10" font-weight="600" fill="#475569">Decision: Include / Exclude / Not retrieved / Unsure / Pending</text>
-                    <text x="45" y="184" font-size="10" fill="#475569">Reason: required for exclusion or non-retrieval</text>
-                    <rect x="45" y="196" width="100" height="23" rx="5" fill="#2563eb"/>
-                    <text x="95" y="212" text-anchor="middle" font-size="9" font-weight="600" fill="#fff">Save decision</text>
+                    <rect x="30" y="146" width="600" height="126" rx="7" fill="#fff" stroke="#e2e8f0"/>
+                    <text x="45" y="165" font-size="10" font-weight="600" fill="#475569">Decision</text>
+                    <rect x="100" y="154" width="150" height="16" rx="4" fill="#fff" stroke="#cbd5e1"/>
+                    <text x="108" y="165.5" font-size="9.5" fill="#1e293b">Exclude</text>
+                    <text x="262" y="165.5" font-size="9" fill="#94a3b8">Pending · Include · Exclude · Not retrieved · Unsure</text>
+                    <text x="45" y="187" font-size="10" font-weight="600" fill="#475569">Exclusion criteria <tspan font-weight="400">(tick every one that applies)</tspan></text>
+                    <rect x="45" y="194" width="176" height="17" rx="4" fill="#fff" stroke="#e2e8f0"/>
+                    <rect x="51" y="198.5" width="8" height="8" rx="1.5" fill="#fff" stroke="#94a3b8"/>
+                    <text x="65" y="206" font-size="8.5" fill="#1e293b">EC1 — Outside the time window</text>
+                    <rect x="229" y="194" width="176" height="17" rx="4" fill="#fef2f2" stroke="#dc2626" stroke-width="1.2"/>
+                    <rect x="235" y="198.5" width="8" height="8" rx="1.5" fill="#2563eb"/>
+                    <polyline points="236.5,202.5 238.5,204.5 241.5,200.5" fill="none" stroke="#fff" stroke-width="1.3"/>
+                    <text x="249" y="206" font-size="8.5" font-weight="700" fill="#1e293b">EC3 — Wrong study design</text>
+                    <rect x="413" y="194" width="202" height="17" rx="4" fill="#fef2f2" stroke="#fca5a5"/>
+                    <rect x="419" y="198.5" width="8" height="8" rx="1.5" fill="#2563eb"/>
+                    <polyline points="420.5,202.5 422.5,204.5 425.5,200.5" fill="none" stroke="#fff" stroke-width="1.3"/>
+                    <text x="433" y="206" font-size="8.5" fill="#1e293b">EC5 — Outcome not reported</text>
+                    <text x="45" y="226" font-size="9" fill="#64748b">Primary code: EC3 (the first in the protocol's order). Also applies: EC5.</text>
+                    <text x="45" y="243" font-size="9" fill="#475569">Reason <tspan fill="#dc2626" font-weight="700">*</tspan> only for a report not retrieved, or an exclusion with no criterion ticked</text>
+                    <rect x="45" y="250" width="100" height="16" rx="5" fill="#2563eb"/>
+                    <text x="95" y="261.5" text-anchor="middle" font-size="9" font-weight="600" fill="#fff">Save decision</text>
                 </svg>
-                <div class="caption">Figure 9b: Simplified full-text screening page. Save each decision; the reason field is required for exclusions and reports not retrieved.</div>
+                <div class="caption">Figure 9b: Simplified full-text screening page. For an exclusion, tick every criterion that applies; the first in the protocol's order is the primary code that PRISMA counts under <em>Reports excluded</em>. A written reason is required for a report not retrieved and for an exclusion with no criterion ticked.</div>
             </div>
             <p>If a T&amp;A decision changes, a no-longer-eligible full-text decision is retained but excluded from current counts. Duplicate or missing DOI/title identities must be resolved before screening that record. Changes make previous checklist confirmations stale; review and reconfirm them. The workflow does not screen manually entered other-source counts. If manual review steps already represent full-text screening, adjust them to avoid double counting.</p>
 
@@ -985,7 +1027,86 @@
                 <li><strong>Ask AI</strong> (decision panel) — asks the configured AI model to suggest Include / Exclude / Unsure for the current paper, with a one-sentence reason and a confidence score. The suggestion appears in a purple box; nothing is saved until you click <strong>Accept suggestion</strong> or decide manually.</li>
                 <li><strong>AI-suggest unscreened</strong> (toolbar) — fetches suggestions for every unscreened paper in batches, so they are already waiting as you step through the queue.</li>
             </ul>
-            <p>Decisions accepted from a suggestion are recorded with <em>AI-assisted</em> provenance and the model name; whenever the AI made a suggestion, what it suggested and its confidence are kept even if you decided differently. Under the progress bar, the page shows how often your decisions matched the AI (percentage and Cohen's &kappa;). The PRISMA checklist (item 8, Selection process) automatically discloses how many decisions were AI-assisted, by which model, and the reviewer–AI agreement — the disclosure most journals now require. See <a href="#ai-safeguards">Privacy notice, estimates and record-keeping</a> for details. The prompt sent to the LLM includes your Review Protocol research questions and eligibility criteria, so filling in the protocol first improves suggestion quality.</p>
+            <p>Decisions accepted from a suggestion are recorded with <em>AI-assisted</em> provenance and the model name; whenever the AI made a suggestion, what it suggested and its confidence are kept even if you decided differently. Under the progress bar, the page shows how often your decisions matched the AI (percentage and Cohen's &kappa;). The PRISMA checklist (item 8, Selection process) automatically discloses how many decisions were AI-assisted, by which model, and the reviewer–AI agreement — the disclosure most journals now require. See <a href="#ai-safeguards">Privacy notice, estimates and record-keeping</a> for details. The prompt sent to the LLM includes your Review Protocol research questions, outcomes and inclusion/exclusion criteria, plus the search query and filters of the run being screened, so filling in the protocol first improves suggestion quality.</p>
+
+            <h3 id="ai-agents">AI agent screening (optional):</h3>
+            <p>Two AI agents screen every title and abstract of a run on their own, and you decide only where they disagree. Open it with <strong>AI agents</strong> on the Screening page. It uses the AI services you set up in Settings → AI Screening Assistant.</p>
+            <div class="illustration">
+                <svg width="660" height="272" viewBox="0 0 660 272" role="img" aria-labelledby="agentFlowTitle">
+                    <title id="agentFlowTitle">How AI agent screening decides each paper</title>
+                    <defs><marker id="arrowAg" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#64748b"/></marker></defs>
+                    <!-- before the run -->
+                    <rect x="10" y="8" width="640" height="26" rx="6" fill="#f5f3ff" stroke="#c4b5fd"/>
+                    <text x="330" y="25" text-anchor="middle" font-size="9" fill="#4c1d95"><tspan font-weight="700">Before: blind calibration.</tspan> You screen a random sample first; RSP shows how many relevant papers the agents would lose.</text>
+                    <!-- each paper -->
+                    <rect x="10" y="70" width="110" height="56" rx="6" fill="#eaf5fc" stroke="#3498db" stroke-width="1.5"/>
+                    <text x="65" y="94" text-anchor="middle" font-size="10" font-weight="600" fill="#2c3e50">Each title</text>
+                    <text x="65" y="108" text-anchor="middle" font-size="10" font-weight="600" fill="#2c3e50">&amp; abstract</text>
+                    <line x1="120" y1="90" x2="157" y2="72" stroke="#64748b" stroke-width="1.5" marker-end="url(#arrowAg)"/>
+                    <line x1="120" y1="106" x2="157" y2="124" stroke="#64748b" stroke-width="1.5" marker-end="url(#arrowAg)"/>
+                    <!-- the two agents -->
+                    <rect x="160" y="52" width="180" height="38" rx="6" fill="#fff" stroke="#3498db" stroke-width="1.5"/>
+                    <text x="250" y="68" text-anchor="middle" font-size="9.5" font-weight="700" fill="#2c3e50">Agent A · screener</text>
+                    <text x="250" y="82" text-anchor="middle" font-size="8.5" fill="#64748b">e.g. Gemma 4 31B</text>
+                    <rect x="160" y="106" width="180" height="38" rx="6" fill="#fff" stroke="#3498db" stroke-width="1.5"/>
+                    <text x="250" y="122" text-anchor="middle" font-size="9.5" font-weight="700" fill="#2c3e50">Agent B · inclusion advocate</text>
+                    <text x="250" y="136" text-anchor="middle" font-size="8.5" fill="#64748b">e.g. Qwen 3.8 27B</text>
+                    <text x="250" y="160" text-anchor="middle" font-size="8.5" font-style="italic" fill="#64748b">B never sees A's answer</text>
+                    <line x1="340" y1="71" x2="369" y2="89" stroke="#64748b" stroke-width="1.5" marker-end="url(#arrowAg)"/>
+                    <line x1="340" y1="125" x2="369" y2="107" stroke="#64748b" stroke-width="1.5" marker-end="url(#arrowAg)"/>
+                    <!-- compare -->
+                    <rect x="372" y="78" width="88" height="40" rx="6" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5"/>
+                    <text x="416" y="95" text-anchor="middle" font-size="9.5" font-weight="600" fill="#2c3e50">RSP compares</text>
+                    <text x="416" y="109" text-anchor="middle" font-size="9.5" font-weight="600" fill="#2c3e50">the decisions</text>
+                    <line x1="460" y1="92" x2="493" y2="62" stroke="#64748b" stroke-width="1.5" marker-end="url(#arrowAg)"/>
+                    <line x1="460" y1="98" x2="493" y2="101" stroke="#64748b" stroke-width="1.5" marker-end="url(#arrowAg)"/>
+                    <line x1="460" y1="104" x2="493" y2="140" stroke="#64748b" stroke-width="1.5" marker-end="url(#arrowAg)"/>
+                    <!-- outcomes -->
+                    <rect x="496" y="44" width="154" height="34" rx="6" fill="#d4efdf" stroke="#27ae60" stroke-width="1.5"/>
+                    <text x="573" y="58" text-anchor="middle" font-size="9" font-weight="700" fill="#14532d">Both include or unsure</text>
+                    <text x="573" y="71" text-anchor="middle" font-size="8.5" fill="#14532d">→ full text</text>
+                    <rect x="496" y="84" width="154" height="34" rx="6" fill="#fef9e7" stroke="#f39c12" stroke-width="1.5"/>
+                    <text x="573" y="98" text-anchor="middle" font-size="9" font-weight="700" fill="#7c2d12">The agents disagree</text>
+                    <text x="573" y="111" text-anchor="middle" font-size="8.5" fill="#7c2d12">→ you decide (adjudicator)</text>
+                    <rect x="496" y="124" width="154" height="34" rx="6" fill="#fdecea" stroke="#e74c3c" stroke-width="1.5"/>
+                    <text x="573" y="138" text-anchor="middle" font-size="9" font-weight="700" fill="#7f1d1d">Both exclude</text>
+                    <text x="573" y="151" text-anchor="middle" font-size="8.5" fill="#7f1d1d">→ excluded, after the check below</text>
+                    <line x1="573" y1="158" x2="573" y2="176" stroke="#64748b" stroke-width="1.5" marker-end="url(#arrowAg)"/>
+                    <!-- re-check of joint exclusions -->
+                    <rect x="160" y="178" width="490" height="48" rx="6" fill="#fff" stroke="#e74c3c" stroke-width="1.2" stroke-dasharray="4 3"/>
+                    <text x="172" y="193" font-size="9" font-weight="700" fill="#7f1d1d">If both exclude under a criterion with an exception (“Exception:”, “unless”, “keep it when”):</text>
+                    <text x="172" y="206" font-size="8.5" fill="#2c3e50">each agent re-checks its own exclusion with reasoning on; an exclusion it does not uphold comes to you.</text>
+                    <text x="172" y="219" font-size="8" fill="#64748b">Optional Agent C (a third model family) replaces this re-check and also checks the papers both agents included.</text>
+                    <!-- after the run -->
+                    <rect x="10" y="238" width="640" height="26" rx="6" fill="#f5f3ff" stroke="#c4b5fd"/>
+                    <text x="330" y="255" text-anchor="middle" font-size="8.5" fill="#4c1d95"><tspan font-weight="700">After: audit.</tspan> You screen a random sample of the papers both agents excluded; any you judge relevant goes on to full text.</text>
+                </svg>
+                <div class="caption">Figure 9c: How AI agent screening decides each paper. Only papers the agents disagree on come to you, and a joint exclusion under a criterion with an exception is re-checked first. The calibration before the run and the audit after it measure what the agents miss.</div>
+            </div>
+            <div class="tip" id="ai-agents-recommended">
+                <strong>Recommended set-up:</strong> screener <strong>Gemma 4 31B</strong> (<code>gemma4:31b</code>), inclusion advocate <strong>Qwen 3.8 27B</strong> (<code>qwen3.8:27b</code>) and <strong>no verifier</strong>. This comes from a pilot on one review (94 records not used as worked examples, 17 of them relevant):
+                <ul style="margin:0.4rem 0 0.4rem 1.2rem;">
+                    <li>Gemma 4 and Qwen 3.8 without a verifier lost no relevant paper and left 9 of the 94 records to the adjudicator (worked out from the run with a verifier, leaving the verifier's step out).</li>
+                    <li>A gpt-oss 20B verifier raised that to 20 records and recovered no relevant paper.</li>
+                    <li>The same model (Gemma 4 31B) in both roles left only 2, but its two agents agreed almost always (Cohen's κ 0.98): one reviewer counted twice, not two independent reviewers. It also took about three times as long as the Gemma 4 and Qwen 3.8 run.</li>
+                    <li>A design that excluded on any joint exclusion, without the re-check, lost 3 relevant papers, all saved by the exception written in the exclusion criterion. Write each exception on its criterion's line, where the re-check finds it.</li>
+                </ul>
+                These models need a computer with at least 24&nbsp;GB of graphics memory or a Mac with 48&nbsp;GB or more. With less, choose two smaller models of different families from the list in Settings and judge them with the calibration. One pilot is not proof: always run the calibration on your own review before you trust a set-up.
+            </div>
+            <ol>
+                <li><strong>Agents.</strong> Choose a service and model for the <em>screener</em> (agent A) and the <em>inclusion advocate</em> (agent B); the optional <em>verifier</em> is agent C. The pages show these role names; the records, exports and prompts keep the letters A, B and C. Prefer different model families: agents from the same family tend to make the same mistakes. The inclusion advocate never sees the screener's answer; before it lets an exclusion criterion apply, it looks for a way the paper meets the inclusion criteria or falls under the criterion's exception. <em>Use recommended set-up</em> fills in Gemma 4 31B as screener and Qwen 3.8 27B as inclusion advocate on Ollama, without a verifier, and offers to download a model Ollama does not have yet; nothing is saved until you click <em>Save agents</em>. The page warns when both agents use the same model or the same model family (for example two Gemma models).</li>
+                <li><strong>How the agents decide.</strong> The agents do not give a verdict. Each one reports on the criteria: whether the inclusion criteria are met, not met or unclear, and which exclusion criteria may apply, each with words quoted from the title or abstract and whether an exception in that criterion saves the paper. RSP then derives the decision: <em>exclude</em> only on an exclusion criterion that is met, with evidence actually found in the paper and no exception (or on inclusion criteria that clearly fail, with nothing in doubt); <em>include</em> only when the inclusion criteria are met and nothing is in doubt; anything else is <em>unsure</em> and comes to you. Write the criteria with codes (IC1, EC1, &hellip;), one per line: when both agents exclude a paper under a criterion whose line has an exception or condition (&ldquo;Exception:&rdquo;, &ldquo;unless&rdquo;, &ldquo;keep it when&rdquo;, &hellip;), each agent re-checks its own exclusion with reasoning switched on, and an exclusion it does not uphold becomes <em>unsure</em>. The re-check is slower, so it runs only on those papers. Before the run, the <em>Screen all papers</em> card lists the criteria that will be re-checked, and warns when none of your exclusion criteria has an exception on its own line.</li>
+                <li><strong>Verifier (agent C, optional).</strong> Choose a third model, ideally from a third family (for example gpt-oss next to Gemma and Qwen). Agent C screens only the papers A and B agreed on, blind (it does not see their answers) and with reasoning switched on. A joint exclusion it does not confirm comes to you; a joint inclusion it excludes also comes to you, a quick title-and-abstract decision instead of a full-text read. With Agent C set, it replaces the agents' own re-check. On the conflicts (A and B disagree, or both are unsure) Agent C also votes, blind, but its vote decides nothing: it is hidden while you decide and shown afterwards, and RSP compares the votes with your decisions (and, in the calibration, with your blind labels). If Agent C almost always agrees with you and never excludes a paper you kept, that is the evidence for letting it break ties in a later protocol version. On a computer with limited memory, keep Agent C small enough to stay loaded next to A and B, or each paper waits while models are swapped. In the pilot behind the <a href="#ai-agents-recommended">recommended set-up</a>, the verifier doubled the papers left to the adjudicator without recovering a relevant one, so start without it.</li>
+                <li><strong>Fixed rules.</strong> Before the agents, RSP applies a few fixed rules on the record metadata, and only for criteria your exclusion criteria state: an earlier version (preprint) of a paper whose published version is in the same run (a criterion mentioning duplicates or earlier versions), a record whose language is known not to be English (a criterion on language; the language comes from the database, any ISO code, or, when the database gives none, from the title and abstract: RSP recognises other scripts such as Cyrillic, Greek, Arabic, Thai and Korean, and Vietnamese, and acts only when the text leaves no doubt), and a record typed as editorial, erratum or front matter (a criterion on editorials or front matter). These are excluded citing your criterion's code, are counted apart, and are not part of the audit. Local models also get a fixed context size and a cap on answer length, so one runaway answer cannot stall the run.</li>
+                <li><strong>Calibration (blind).</strong> Fill in the research questions and the inclusion and exclusion criteria in the Review Protocol (PRISMA page) first. <em>Import from file</em> fills them from your protocol document (.md, .txt or .docx; save a PDF as .docx first): RSP finds the sections by their headings, in English or Portuguese and whatever the numbering, turns criteria in tables or lists into one line per criterion with its code (numbering uncoded criteria IC1…/EC1…), and keeps notes and exceptions on the criterion's line. Fields it fills are outlined green; fields it did not find keep their current text and are outlined amber, so clear them if they belong to another review. If the headings do not explain the document, <em>Read it with AI instead</em> asks the AI service from Settings to copy the fields out, and RSP warns where the result does not match the document word for word. Nothing is saved until you click <em>Save Protocol</em>, and <em>Undo import</em> restores the fields. Then draw a random sample (100 by default) and screen it yourself with Include / Exclude / Unsure (keys I, E, U); the agents' answers stay hidden. When you are done, the agents screen the same papers and RSP shows the <em>recall</em>: the share of papers you included or marked unsure that the agents did not both exclude, with a 95% interval, plus the papers they would have lost and their reasons. Each label locks once the agents have screened that paper. If the interval is too wide because the sample has few relevant papers, use <em>Add … papers to the sample</em>: new random papers are drawn, your labels and the agents' answers so far are kept, and you screen and run the agents on the new papers only.</li>
+                <li><strong>Full run.</strong> The agents screen every paper. Papers both agents exclude, or both include, are decided. An agent's <em>unsure</em> counts as include, because an uncertain record goes on to full text: two agents that include or are unsure form a joint inclusion (checked by the verifier, if you use one), and only papers one agent excludes while the other includes or is unsure wait for you, with those the verifier does not confirm. The run uses two-reviewer screening with the agents as reviewers, so it needs a run with no title &amp; abstract decisions yet, and it cannot be undone. You can cancel and resume: papers already screened are skipped. If you change the agents or the criteria midway, RSP refuses to continue so that one run is never screened with two set-ups.</li>
+                <li><strong>Conflicts.</strong> <em>Resolve conflicts</em> opens two-reviewer screening as Adjudicator, with both agents' decisions, confidence and reasons. A table shows what each agent (and Agent C) said per criterion, with the quoted words, and highlights the rows where they differ, usually the one point you have to decide. <em>Conflicts on</em> groups the conflicts by that criterion, so you can decide all the &ldquo;EC1 exception?&rdquo; cases in a row, and <em>Next needing action</em> stays within the group. The decision starts from your own earlier blind label of the paper (calibration or audit), if any, and the reason is pre-filled from the agents' criteria with the criterion code; edit it as you need. Saving a decision that contradicts your earlier blind label asks you to confirm.</li>
+                <li><strong>Deciding faster.</strong> When you exclude, tick every exclusion criterion that applies (your protocol's EC codes, pre-ticked from the agents' answer) and add one sentence if you want; when you include, pick a tag if your protocol defines them (field <em>Tags for included studies</em>, e.g. core, adjacent, context). The <strong>primary code</strong> is not chosen: it is the first ticked code in the protocol's order of application, which is the order of the exclusion criteria in the Review Protocol (add EC15 or move a criterion there to change it). RSP writes the reason as <code>EC1 (also EC6): …</code> or <code>Include (core): …</code>, stores all the codes with the decision, and PRISMA counts each exclusion under its primary code (yours, the agents' and the fixed rules'); the CSV exports have the columns <code>primary_code</code> and <code>all_codes</code> (semicolon-separated). Decisions saved before this change, with one code, count as that one code. <strong>Different codes are not a conflict.</strong> Two reviewers (or agents) who both exclude agree on the decision; if their primary codes differ, the paper shows a note with both code sets and their overlap, and it is recorded under the first code both gave (with none in common, the first of all their codes). The page also shows Cohen's κ between the two reviewers or agents on include versus exclude (protocol 9.1; an unsure answer counts as include) and, as a second measure, how many joint exclusions have the same primary code; PRISMA item 8 reports both. Hover over a criterion code in the comparison table to read its full text. The same criteria checkboxes are offered on single-reviewer title &amp; abstract screening and on full-text screening (criteria for exclusions, tag for inclusions), so full-text exclusions are also reported by primary code: the PRISMA flow diagram shows <em>Reports excluded</em> by reason with counts, and <code>full_text_screening.csv</code> has <code>primary_code</code>, <code>all_codes</code> and <code>tag</code> columns. Your initials are asked once and remembered (<em>change</em> next to them). Required fields are marked with a red <strong>*</strong>: your initials (once) and the reason when RSP cannot write it for you, for example an exclusion with no criterion ticked, or a non-retrieval. With a criterion ticked, RSP writes the reason from it; for an inclusion with an empty note it saves <em>Meets the inclusion criteria.</em> (the line <em>Saved as</em> shows what will be saved). If something is missing, RSP does not save and says what is missing next to the Save button, with those fields outlined in red. The full-text page marks its reason the same way. <em>Save and next</em> (or <kbd>Enter</kbd>) saves and opens the next conflict; <kbd>I</kbd>, <kbd>E</kbd> and <kbd>U</kbd> choose include, exclude and unsure; in the reason box, <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>Enter</kbd> saves and moves on. The counter shows which conflict you are on and how many are left. On the AI agents page, the step bar at the top shows where you are (agents, calibration, run, conflicts, audit) and <em>Go to this step</em> takes you to the next one.</li>
+                <li><strong>Screening rules.</strong> When a conflict shows how a criterion should be read (for example, that an LLM which builds or checks an assurance case meets IC3 even when the system assured is AI), tick <em>Also save this as a screening rule</em> and write it as a general rule. Rules are numbered R1, R2, … in the Review Protocol (PRISMA page, where you can edit them), reported under PRISMA item 5, shown while you adjudicate, and sent to the agents in the next screenings, so the agents read the criteria as you do. Each rule records the paper and run it came from: a rule drawn from a run makes the agents look better on that same run, so measure the effect on a new search. Rules change the criteria, so record them as protocol amendments.</li>
+                <li><strong>Worked examples.</strong> Once you have decided a run's conflicts, the AI agents page offers <em>Use my decisions as worked examples</em>. Each decided conflict becomes a line in the Review Protocol (E1, E2, …, editable on the PRISMA page) with the paper's title, your decision, the criterion you picked and your note, and the agents receive these lines with the criteria in the next screenings, so they read the criteria the way you do. Pick the criterion and write a short note when you decide: an example that only says <em>Ok</em> teaches little. Each line keeps the paper's id, and the AI agents page warns when examples are papers of the run being screened: the agents' result on those papers is not independent, so leave them out when you measure the effect. PRISMA item 8 reports how many examples the agents received. The agents also see each record's keywords, besides its title and abstract.</li>
+                <li><strong>Audit.</strong> Papers both agents excluded never reach you, so once the agents have screened every paper, draw a random sample of those exclusions (300 by default) and screen it yourself without the agents' reasons. Any paper you include or mark unsure is reversed and goes on to full-text screening; marking it exclude again restores the agents' exclusion. Papers you already labelled in the calibration keep that label in the audit, so you do not screen them twice. When you have screened the whole sample, RSP gives an exact one-sided 95% upper bound on the share of relevant papers among all the agents' joint exclusions: with none found in <em>n</em> papers it is about 3/<em>n</em> (300 papers: about 1%). <em>Add … papers to the audit</em> draws more random exclusions and keeps your decisions so far; the bound then covers the larger sample. Decide on the size for precision, not to change an unwelcome result, and report the final sample size. Resetting the audit deletes your audit decisions and undoes its reversals.</li>
+            </ol>
+            <p>PRISMA item 8 then states that two LLM agents screened the records (with their models), how many decisions came from their agreement and how many from you, the calibration recall and the audit result. The screening decisions CSV in the replication package gains <code>decided_by</code> (<code>agents</code>, <code>adjudicator</code> or <code>audit</code>) and <code>ai_agent_models</code> columns. The replication package also includes <code>03_protocol/agent_prompts.md</code> (the exact prompts each agent received, including the re-check prompt and the criteria it covered), <code>02_data/agent_screening.json</code> (agents, prompts, every calibration and audit sample with the seeds that drew it, your labels and the agents' answers), <code>02_data/agent_calibration.csv</code> and <code>02_data/agent_audit.csv</code>.</p>
 
             <div class="info">
                 <strong>Workflow note:</strong> T&amp;A Screening is typically done after running a search and reviewing the PRISMA numbers. Use it to document manual screening decisions that are not automatically applied by RSP's filter criteria.
@@ -1195,9 +1316,9 @@
             <p>After running a search, an <strong class="lbl lbl-purple">Export Replication Package (ZIP)</strong> button appears. The ZIP is named <code>&lt;search_name&gt;_&lt;date&gt;.zip</code> and contains the following structure:</p>
 
             <div class="illustration">
-                <svg width="500" height="520" viewBox="0 0 500 520" role="img" aria-labelledby="packageFigureTitle">
+                <svg width="500" height="538" viewBox="0 0 500 538" role="img" aria-labelledby="packageFigureTitle">
                     <title id="packageFigureTitle">Example replication package contents</title>
-                    <rect x="10" y="5" width="480" height="510" rx="6" fill="#f8f9fa" stroke="#eee" stroke-width="1"/>
+                    <rect x="10" y="5" width="480" height="528" rx="6" fill="#f8f9fa" stroke="#eee" stroke-width="1"/>
                     <text x="30" y="28" font-size="11" font-weight="600" fill="#2c3e50">&lt;search_name&gt;_&lt;date&gt;/</text>
                     <!-- 01_search_strategy -->
                     <text x="30" y="50" font-size="10" fill="#2563eb" font-family="monospace" font-weight="600">01_search_strategy/</text>
@@ -1217,24 +1338,28 @@
                     <text x="50" y="227" font-size="9" fill="#555" font-family="monospace">├── screening_decisions.csv (if T&amp;A screening performed)</text>
                     <text x="50" y="240" font-size="9" fill="#555" font-family="monospace">├── full_text_screening.csv (if records exist)</text>
                     <text x="50" y="253" font-size="9" fill="#555" font-family="monospace">├── two_reviewer_screening.json (if enabled)</text>
-                    <text x="50" y="266" font-size="9" fill="#555" font-family="monospace">├── risk_of_bias_template.csv (fill in)</text>
-                    <text x="50" y="279" font-size="9" fill="#555" font-family="monospace">├── grade_certainty_template.csv (fill in)</text>
-                    <text x="50" y="292" font-size="9" fill="#555" font-family="monospace">├── prisma_data.json</text>
-                    <text x="50" y="305" font-size="9" fill="#555" font-family="monospace">└── prisma_manual_evidence.json (if run available)</text>
+                    <text x="50" y="266" font-size="9" fill="#555" font-family="monospace">├── agent_screening.json (if AI agents screened the run)</text>
+                    <text x="50" y="279" font-size="9" fill="#555" font-family="monospace">├── agent_calibration.csv (if calibrated)</text>
+                    <text x="50" y="292" font-size="9" fill="#555" font-family="monospace">├── agent_audit.csv (if audited)</text>
+                    <text x="50" y="305" font-size="9" fill="#555" font-family="monospace">├── risk_of_bias_template.csv (fill in)</text>
+                    <text x="50" y="318" font-size="9" fill="#555" font-family="monospace">├── grade_certainty_template.csv (fill in)</text>
+                    <text x="50" y="331" font-size="9" fill="#555" font-family="monospace">├── prisma_data.json</text>
+                    <text x="50" y="344" font-size="9" fill="#555" font-family="monospace">└── prisma_manual_evidence.json (if run available)</text>
                     <!-- 03_protocol -->
-                    <text x="30" y="324" font-size="10" fill="#2563eb" font-family="monospace" font-weight="600">03_protocol/</text>
-                    <text x="50" y="338" font-size="9" fill="#555" font-family="monospace">├── protocol.md</text>
-                    <text x="50" y="351" font-size="9" fill="#555" font-family="monospace">└── review_protocol.json (if Review Protocol filled in)</text>
+                    <text x="30" y="363" font-size="10" fill="#2563eb" font-family="monospace" font-weight="600">03_protocol/</text>
+                    <text x="50" y="377" font-size="9" fill="#555" font-family="monospace">├── protocol.md</text>
+                    <text x="50" y="390" font-size="9" fill="#555" font-family="monospace">├── agent_prompts.md (exact prompts, if AI agents used)</text>
+                    <text x="50" y="403" font-size="9" fill="#555" font-family="monospace">└── review_protocol.json (if Review Protocol filled in)</text>
                     <!-- 04_images -->
-                    <text x="30" y="370" font-size="10" fill="#2563eb" font-family="monospace" font-weight="600">04_images/</text>
-                    <text x="50" y="384" font-size="9" fill="#555" font-family="monospace">└── prisma_flow_diagram.svg (+ PNGs if captured)</text>
+                    <text x="30" y="422" font-size="10" fill="#2563eb" font-family="monospace" font-weight="600">04_images/</text>
+                    <text x="50" y="436" font-size="9" fill="#555" font-family="monospace">└── prisma_flow_diagram.svg (+ PNGs if captured)</text>
                     <!-- 05_evidence_checklist -->
-                    <text x="30" y="403" font-size="10" fill="#2563eb" font-family="monospace" font-weight="600">05_evidence_checklist/</text>
-                    <text x="50" y="417" font-size="9" fill="#555" font-family="monospace">├── PRISMA_evidence_checklist.txt</text>
-                    <text x="50" y="430" font-size="9" fill="#555" font-family="monospace">└── researcher_checklist.json (if run available)</text>
+                    <text x="30" y="455" font-size="10" fill="#2563eb" font-family="monospace" font-weight="600">05_evidence_checklist/</text>
+                    <text x="50" y="469" font-size="9" fill="#555" font-family="monospace">├── PRISMA_evidence_checklist.txt</text>
+                    <text x="50" y="482" font-size="9" fill="#555" font-family="monospace">└── researcher_checklist.json (if run available)</text>
                     <!-- root files -->
-                    <text x="30" y="450" font-size="9" fill="#555" font-family="monospace">README.md</text>
-                    <text x="30" y="465" font-size="9" fill="#27ae60" font-family="monospace" font-weight="600">search_configuration.json  ← import directly into RSP</text>
+                    <text x="30" y="502" font-size="9" fill="#555" font-family="monospace">README.md</text>
+                    <text x="30" y="517" font-size="9" fill="#27ae60" font-family="monospace" font-weight="600">search_configuration.json  ← import directly into RSP</text>
                 </svg>
                 <div class="caption">Figure 12: Example replication package structure. Conditional files depend on the run and its recorded evidence.</div>
             </div>
@@ -1250,12 +1375,15 @@
                 <li><strong>02_data/screening_decisions.csv</strong> — Per-paper Title &amp; Abstract screening decisions with reasons, plus <code>ai_assisted</code>, <code>ai_model</code>, <code>ai_vendor</code>, <code>ai_suggested</code> and <code>ai_confidence</code> columns recording where the AI assistant was involved and what it suggested (even when you overrode it) (included when screening was performed; pulled from the server run record even if your browser copy is missing).</li>
                 <li><strong>02_data/full_text_screening.csv</strong> — Full-text candidates and decisions, including per-paper reasons, pending records and retained decisions that are no longer eligible. Included when candidates or retained decisions exist.</li>
                 <li><strong>02_data/two_reviewer_screening.json</strong> — Reviewer decisions and adjudication history when two-reviewer screening is enabled for a stage.</li>
+                <li><strong>02_data/agent_screening.json</strong> — With AI agent screening: the agents and their models, the prompts' hash, every calibration and audit sample with the seed that drew it, your blind labels and the agents' answers.</li>
+                <li><strong>02_data/agent_calibration.csv</strong> and <strong>02_data/agent_audit.csv</strong> — Your blind calibration labels next to both agents' answers, and your audit of the papers both agents excluded (when you ran them).</li>
                 <li><strong>02_data/risk_of_bias_template.csv</strong> — Blank risk-of-bias table, one row per included study, with domain columns for the protocol's tool (RoB 2, ROBINS-I, CASP, otherwise generic). Fill in for PRISMA items 18 and 21.</li>
                 <li><strong>02_data/grade_certainty_template.csv</strong> — Blank GRADE certainty table, one row per outcome listed in the protocol. Fill in for PRISMA items 21 and 22.</li>
                 <li><strong>02_data/prisma_data.json</strong> — PRISMA stage counts in JSON for programmatic use.</li>
                 <li><strong>02_data/prisma_manual_evidence.json</strong> — Saved manual steps and other-source counts for the matching run; these also appear in the generated flow diagram.</li>
                 <li><strong>01_search_strategy/search_log.csv</strong> (and <code>.json</code>) — One row per database: query as sent to that API, total reported by the API, records retrieved, whether the date limit was applied at the database (with the in-range count, records outside the range and records not retrieved), records removed by each filter (duplicates, year, document type, language, exclude/include terms, venues), records included, pages, page size, retrieval cap, retries, errors, truncation reason and a <em>complete / partial / failed</em> status. The Results Hub ZIP contains the same <code>search_log.csv</code>.</li>
                 <li><strong>03_protocol/protocol.md</strong> — Prose description of the search protocol (IC/EC criteria).</li>
+                <li><strong>03_protocol/agent_prompts.md</strong> — The exact prompts each AI agent received, including the re-check prompt and the criteria it covered.</li>
                 <li><strong>03_protocol/review_protocol.json</strong> — Machine-readable Review Protocol (research questions, registration, reviewer team, synthesis/RoB methods) when filled in on the PRISMA page.</li>
                 <li><strong>04_images/</strong> — Server-generated <code>prisma_flow_diagram.svg</code> (always included, T&amp;A screening stage included when performed) plus chart and PRISMA PNG exports if captured before export.</li>
                 <li><strong>05_evidence_checklist/PRISMA_evidence_checklist.txt</strong> — Auto-assessed PRISMA 2020 checklist. It is generated last, so every artefact row is marked <code>[OK]</code> or <code>[--]</code> according to what the ZIP actually contains, and it reports per-reason exclusion counts, title &amp; abstract screening totals, identification split between databases and citation searching, validation seed-paper recall, any AI automation used, and a list of items still needing manual attention.</li>
@@ -1318,7 +1446,7 @@
                 <li><strong>Record-keeping:</strong> whenever the AI made a suggestion, the decision records the vendor, the model, what the AI suggested and its confidence. This is kept even if you decided differently. It appears in <code>screening_decisions.csv</code> (columns <code>ai_vendor</code>, <code>ai_suggested</code>, <code>ai_confidence</code>), so you can report AI use and check how often it agreed with you.</li>
                 <li><strong>Agreement on screen:</strong> under the progress bar, the Screening page shows how often your decisions matched the AI (percentage and Cohen's &kappa;).</li>
                 <li><strong>Automatic retry:</strong> if the AI's reply can't be read, RSP asks once more with a stricter instruction before reporting an error for that paper. (With Claude this does not happen: the answer format is enforced. If an older Claude model doesn't support that, RSP automatically falls back to a plain request.)</li>
-                <li><strong>Model download:</strong> with Ollama selected, Settings offers a <em>Download</em> button for the recommended models (Qwen 2.5 7B, Gemma 3 12B, Gemma 3 27B).</li>
+                <li><strong>Model download:</strong> with Ollama selected, Settings offers a <em>Download</em> button for the recommended models (Qwen 3.5 9B, Gemma 4 12B, gpt-oss 20B, Qwen 3.8 27B, Gemma 4 31B and gpt-oss 120B), each with the memory it needs.</li>
                 <li><strong>API keys:</strong> keys are stored as plain text in <code>data/ai_config.json</code> (the other database keys are also in <code>data/</code>). Don't share, sync or commit the <code>data</code> folder.</li>
             </ul>
             <p>The export package also includes <code>02_data/risk_of_bias_template.csv</code> (one row per included study, with domain columns for the tool chosen in the protocol: RoB 2, ROBINS-I, CASP or generic) and <code>02_data/grade_certainty_template.csv</code> (one row per protocol outcome) to fill in for PRISMA items 18, 21 and 22.</p>
@@ -1327,9 +1455,9 @@
             <ul>
                 <li><strong>Local (Ollama / LM Studio):</strong> sends paper details to the configured server on a computer you control; speed depends on its hardware.</li>
                 <li><strong>Online (OpenAI, Gemini, Anthropic, Groq, OpenRouter):</strong> fast and needs no special hardware, but titles and abstracts are sent to the provider and you pay per paper.</li>
-                <li><strong>Local models by graphics memory:</strong> none or 8&nbsp;GB: Qwen&nbsp;2.5&nbsp;7B / Llama&nbsp;3.1&nbsp;8B; 12–16&nbsp;GB: Gemma&nbsp;3&nbsp;12B / Qwen&nbsp;2.5&nbsp;14B / Phi-4; 24&nbsp;GB+: Gemma&nbsp;3&nbsp;27B / Qwen&nbsp;2.5&nbsp;32B / Mistral&nbsp;Small&nbsp;24B.</li>
+                <li><strong>Local models by graphics memory:</strong> none or 8&nbsp;GB (16&nbsp;GB Mac): Qwen&nbsp;3.5&nbsp;9B / Gemma&nbsp;4&nbsp;12B; 12–16&nbsp;GB (32&nbsp;GB Mac): Gemma&nbsp;4&nbsp;12B / gpt-oss&nbsp;20B; 24&nbsp;GB+ (48&nbsp;GB+ Mac): Gemma&nbsp;4&nbsp;31B / Qwen&nbsp;3.8&nbsp;27B / Gemma&nbsp;4&nbsp;26B; 80&nbsp;GB (96&nbsp;GB+ Mac): gpt-oss&nbsp;120B. On a Mac with Apple silicon, the <code>-mlx</code> versions are usually faster. For AI agent screening, see the <a href="#ai-agents-recommended">recommended set-up</a>.</li>
                 <li><strong>Online models:</strong> the small, fast tiers — OpenAI “mini”, Gemini “Flash”, Claude “Haiku”, Groq Llama&nbsp;70B.</li>
-                <li><strong>Avoid:</strong> reasoning/“thinking” models (DeepSeek-R1, QwQ, o-series) and models of 3B or less. Current Claude models also think before answering, but RSP asks them for low effort, so they stay fast.</li>
+                <li><strong>Avoid:</strong> reasoning-only models and tiers (DeepSeek-R1, QwQ, o-series) and models of 3B or less. Current Claude models also think before answering, but RSP asks them for low effort, so they stay fast. Models that can both think and answer directly, such as Gemma 4, Qwen 3.x and gpt-oss, are fine on Ollama: RSP asks Ollama to switch their thinking off for screening (the agents' re-check and verifier switch it on on purpose).</li>
                 <li>In Settings, the model list marks recommended models with ★ and ones to avoid with ⚠. Model names change over time, so always use <em>Refresh list</em>.</li>
                 <li>Before relying on a model, screen about 50 papers yourself and compare its agreement with your decisions.</li>
             </ul>
@@ -1540,7 +1668,7 @@
                     <!-- Step 8 -->
                     <circle cx="50" cy="280" r="16" fill="#27ae60"/>
                     <text x="50" y="285" text-anchor="middle" font-size="12" font-weight="700" fill="#fff">8</text>
-                    <text x="80" y="285" font-size="10" font-weight="600" fill="#2c3e50">Screen title &amp; abstract, then review full texts and record reasons</text>
+                    <text x="80" y="285" font-size="10" font-weight="600" fill="#2c3e50">Screen title &amp; abstract (yourself or with AI agents), then full texts with reasons</text>
                     <!-- Step 9 -->
                     <circle cx="50" cy="315" r="16" fill="#27ae60"/>
                     <text x="50" y="320" text-anchor="middle" font-size="12" font-weight="700" fill="#fff">9</text>
@@ -1565,6 +1693,7 @@
                 <li><strong>Always validate</strong> — Use validation papers as your ground truth after every change</li>
                 <li><strong>Monitor PRISMA</strong> — Click the stage cards and excluded cards to inspect exactly which papers were removed at each stage</li>
                 <li><strong>Document post-inclusion steps</strong> — Record full-text decisions per paper; use Manual Review Steps for additional steps, taking care not to count full-text exclusions twice.</li>
+                <li><strong>Calibrate AI agents before trusting them</strong> — Screen the blind calibration sample yourself, check the recall, resolve the conflicts, and audit a random sample of the papers both agents excluded</li>
                 <li><strong>Review the checklist</strong> — Verify all items against the report, add notes, and confirm those addressed before exporting</li>
                 <li><strong>Check coverage before reporting</strong> — Use PRISMA numbers only from a run in which the Database coverage table shows every database <em>Complete</em>; re-run all databases together after fixing a failed or partial one, so every count has the same search date</li>
                 <li><strong>Save early, save often</strong> — Save your search configuration for reproducibility</li>

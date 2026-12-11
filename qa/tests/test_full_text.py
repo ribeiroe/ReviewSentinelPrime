@@ -239,3 +239,100 @@ def test_two_reviewer_setup_rejects_existing_decisions_and_ambiguous_records(cli
     assert client.post(url, json={"reviewers": ["Alice", "Bob"]}).status_code == 200
     assert client.put(url, json={"version": 0, "paperId": "title:duplicate", "action": "review",
                                  "reviewer": 0, "decision": "include", "reason": ""}).status_code == 409
+
+
+def test_exclusions_keep_their_criterion_and_are_counted_by_it(client, runs):
+    import app as rsp
+    _, adhoc, _, _ = runs
+    base = f"/api/results/run/adhoc/{adhoc}"
+    client.post("/api/protocol", json={"exclusionCriteria": "EC1: AI is the object being assured — safety cases for ML\n"
+                                                            "EC14: Full text unavailable"})
+    # Single-reviewer title & abstract: the code is stored with the exclusion.
+    assert client.post(base + "/screening/decision", json={"paperId": "doi:10.1/e", "decision": "exclude",
+                                                           "reason": "EC1: AI is the object", "criterion": "EC1"}).status_code == 200
+    for title in ("A", "B", "C", "D"):
+        assert _ta(client, base, title, "include").status_code == 200
+    run = json.load(open(f"{rsp.ADHOC_RESULTS_DIR}/{adhoc}.json"))
+    assert run["screeningDecisions"]["doi:10.1/e"]["criterion"] == "EC1"
+    version = client.get(base + "/full-text").get_json()["version"]
+    put = lambda title, decision, reason, **extra: client.put(base + "/full-text", json=dict(
+        {"version": client.get(base + "/full-text").get_json()["version"], "paperId": "doi:10.1/" + title.lower(),
+         "decision": decision, "reason": reason}, **extra))
+    assert put("A", "exclude", "EC1: only the object", criterion="EC1").status_code == 200
+    assert put("B", "exclude", "EC1 – an ML safety case").status_code == 200  # code typed at the start
+    assert put("C", "exclude", "Wrong population").status_code == 200
+    assert put("D", "include", "Include (core): meets IC3", tag="core").status_code == 200
+    run = json.load(open(f"{rsp.ADHOC_RESULTS_DIR}/{adhoc}.json"))
+    decisions = run["fullTextScreening"]["decisions"]
+    assert decisions["doi:10.1/a"]["criterion"] == "EC1" and decisions["doi:10.1/d"]["tag"] == "core"
+    summary = rsp._full_text_summary(rsp._full_text_records(run))
+    assert summary["exclusionReasons"] == [{"reason": "EC1 (AI is the object being assured)", "count": 2},
+                                           {"reason": "Wrong population", "count": 1}]
+    client.post("/api/protocol", json={})
+
+
+def test_codes_are_kept_compared_and_exported(client, runs):
+    import app as rsp
+    data, adhoc, _, _ = runs
+    base = f"/api/results/run/adhoc/{adhoc}"
+    client.post("/api/protocol", json={"exclusionCriteria": "EC1: AI is the object\nEC6: off-domain\n"
+                                                            "EC13: non-technical item\nEC15: not peer reviewed"})
+    ta = base + "/dual-screening/title-abstract"
+    assert client.post(ta, json={"reviewers": ["Alice", "Bob"]}).status_code == 200
+    version = [0]
+
+    def review(title, reviewer, decision, codes=None):
+        body = {"version": version[0], "paperId": "doi:10.1/" + title.lower(), "action": "review",
+                "reviewer": reviewer, "decision": decision, "reason": "x" if decision == "exclude" else ""}
+        if codes is not None:
+            body["codes"] = codes
+        resp = client.put(ta, json=body)
+        assert resp.status_code == 200, resp.get_json()
+        version[0] = resp.get_json()["stage"]["version"]
+        return resp.get_json()
+
+    review("A", 0, "exclude", ["EC6", "EC1"]); review("A", 1, "exclude", ["EC6"])  # primary EC1 vs EC6
+    review("B", 0, "exclude", ["EC13"]); review("B", 1, "exclude", ["EC13", "EC15"])  # same primary
+    review("C", 0, "include"); review("C", 1, "exclude", ["EC1"])                     # a real conflict
+    out = review("D", 0, "include"); out = review("D", 1, "unsure")                   # unsure counts as include
+    run = json.load(open(f"{rsp.ADHOC_RESULTS_DIR}/{adhoc}.json"))
+    final = run["screeningDecisions"]
+    # Both excluded: all codes kept; the primary code is the first one both gave.
+    assert final["doi:10.1/a"]["codes"] == ["EC1", "EC6"] and final["doi:10.1/a"]["criterion"] == "EC6"
+    assert final["doi:10.1/b"]["codes"] == ["EC13", "EC15"] and final["doi:10.1/b"]["criterion"] == "EC13"
+    # A code conflict is flagged, with the overlap, only where decisions agree and primary codes differ.
+    assert out["codeConflicts"] == {"doi:10.1/a": {"codes": [["EC1", "EC6"], ["EC6"]], "shared": ["EC6"],
+                                                   "primary": "EC6"}}
+    agreement = out["agreement"]
+    # Include vs exclude on 4 papers: agree on A, B, D; disagree on C. Kappa = (0.75 - 0.5) / 0.5.
+    assert (agreement["n"], agreement["agree"], agreement["kappa"]) == (4, 3, 0.5)
+    assert (agreement["jointExclusions"], agreement["samePrimaryCode"], agreement["sharedCode"]) == (2, 1, 2)
+    response = client.post("/api/export-replication-package", json={
+        "keywords": "test", "databases": ["hal"], "filters": {}, "runId": adhoc, "docs": data["docs"],
+        "prisma": {**data["prisma"], "runId": adhoc}})
+    with zipfile.ZipFile(io.BytesIO(response.data)) as zf:
+        name = next(n for n in zf.namelist() if n.endswith("screening_decisions.csv"))
+        rows = {r["title"]: r for r in csv.DictReader(io.StringIO(zf.read(name).decode("utf-8-sig")))}
+    assert (rows["A"]["primary_code"], rows["A"]["all_codes"]) == ("EC6", "EC1; EC6")
+    assert (rows["B"]["primary_code"], rows["B"]["all_codes"]) == ("EC13", "EC13; EC15")
+    client.post("/api/protocol", json={})
+
+
+def test_single_reviewer_and_full_text_exclusions_keep_every_code(client, runs):
+    import app as rsp
+    _, adhoc, _, _ = runs
+    base = f"/api/results/run/adhoc/{adhoc}"
+    client.post("/api/protocol", json={"exclusionCriteria": "EC1: AI is the object\nEC6: off-domain\nEC14: no full text"})
+    assert client.post(base + "/screening/decision", json={"paperId": "doi:10.1/e", "decision": "exclude",
+                                                           "reason": "EC1 (also EC6): x", "codes": ["EC6", "EC1"]}).status_code == 200
+    for title in ("A", "B", "C", "D"):
+        assert _ta(client, base, title, "include").status_code == 200
+    version = client.get(base + "/full-text").get_json()["version"]
+    assert client.put(base + "/full-text", json={"version": version, "paperId": "doi:10.1/a", "decision": "exclude",
+                                                 "reason": "EC6 (also EC14): y", "codes": ["EC14", "EC6"]}).status_code == 200
+    run = json.load(open(f"{rsp.ADHOC_RESULTS_DIR}/{adhoc}.json"))
+    ta = run["screeningDecisions"]["doi:10.1/e"]
+    ft = run["fullTextScreening"]["decisions"]["doi:10.1/a"]
+    assert (ta["codes"], ta["criterion"]) == (["EC1", "EC6"], "EC1")
+    assert (ft["codes"], ft["criterion"]) == (["EC6", "EC14"], "EC6")
+    client.post("/api/protocol", json={})

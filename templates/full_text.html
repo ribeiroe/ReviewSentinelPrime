@@ -28,6 +28,16 @@
     .full-text-form label:not(:first-child) { margin-top: 1rem; }
     .full-text-form select, .full-text-form textarea { width: 100%; }
     .full-text-form button { margin-top: 1rem; }
+    .full-text-hint { color: var(--c-text-2); font-size: var(--text-sm); margin-top: .35rem; }
+    .full-text-preview { color: var(--c-text-3); font-size: var(--text-xs); margin-top: .35rem; overflow-wrap: anywhere; }
+    #criterionGroup > label, #codesGroup > label { margin-top: 1rem; }
+    .code-boxes { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: .3rem .75rem; }
+    .full-text-form .code-box { display: flex; align-items: center; gap: .45rem; margin: 0; padding: .3rem .55rem; border: 1px solid var(--c-border);
+        border-radius: var(--r-md); font-size: var(--text-sm); font-weight: 500; color: var(--c-text); cursor: pointer; min-width: 0; }
+    .full-text-form .code-box input { width: auto; margin: 0; flex-shrink: 0; }
+    .full-text-form .code-box span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .full-text-form .code-box:has(input:checked) { border-color: #fca5a5; background: var(--c-danger-bg); }
+    .full-text-form .code-box.primary { border-color: var(--c-danger); font-weight: 700; }
 </style>
 {% endblock %}
 {% block content %}
@@ -65,8 +75,19 @@
                 <option value="not_retrieved">Not retrieved</option>
                 <option value="unsure">Unsure / deferred</option>
             </select>
-            <label for="reason">Reason (required for exclusion or non-retrieval)</label>
+            <div id="criterionGroup" style="display:none;">
+                <label for="criterion" id="criterionLabel">Tag for the included study</label>
+                <select id="criterion"></select>
+                <p id="criterionText" class="full-text-hint"></p>
+            </div>
+            <div id="codesGroup" style="display:none;">
+                <label id="codesLabel">Exclusion criteria <span style="font-weight:400;">(tick every one that applies)</span></label>
+                <div id="codeBoxes" class="code-boxes" role="group" aria-labelledby="codesLabel"></div>
+                <p id="primaryNote" class="full-text-hint"></p>
+            </div>
+            <label for="reason" id="reasonLabel">Reason</label>
             <textarea id="reason" rows="3" maxlength="5000" aria-describedby="reasonError"></textarea>
+            <p id="reasonPreview" class="full-text-preview" style="display:none;"></p>
             <p id="reasonError" class="field-error full-text-alert" role="alert"></p>
             <p id="identityWarning" class="field-error full-text-alert" role="alert"></p>
             <button class="btn btn-primary btn-sm" id="save" type="submit"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 2h9l3 3v9a1 1 0 01-1 1H3a1 1 0 01-1-1V3a1 1 0 011-1z"/><rect x="5" y="2" width="5" height="4" rx="0.5"/><rect x="4" y="9" width="8" height="5" rx="0.5"/></svg> Save decision</button>
@@ -90,6 +111,103 @@
         : '/api/results/run/adhoc/' + encodeURIComponent(runId || '');
     let data = null, current = 0, dirty = false, saving = false;
     const el = id => document.getElementById(id);
+    // ── Pick the protocol's criterion (exclusions) or tag (inclusions) instead of typing it ──
+    let criteria = {inclusion: [], exclusion: [], tags: []};
+    async function loadCriteria() {
+        try { criteria = await fetch('/api/protocol/criteria').then(r => r.json()); } catch (e) { /* keep empty */ }
+    }
+    function pickerMode(decision) {
+        if (decision === 'exclude' && (criteria.exclusion || []).length) return 'exclusion';
+        if (decision === 'include' && (criteria.tags || []).length) return 'tag';
+        return '';
+    }
+    function pickerItems(mode) { return mode === 'exclusion' ? criteria.exclusion : mode === 'tag' ? criteria.tags : []; }
+    // ── Exclusion codes: every one that applies; the primary code (counted in PRISMA) is the first in the protocol's order ──
+    const escapeRe = text => String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const codesOf = decision => (decision && decision.codes && decision.codes.length) ? decision.codes : (decision && decision.criterion ? [decision.criterion] : []);
+    function selectedCodes() { return Array.from(el('codeBoxes').querySelectorAll('input:checked')).map(box => box.value); }
+    function renderCodeBoxes(codes) {
+        el('codeBoxes').replaceChildren(...(criteria.exclusion || []).map(c => {
+            const label = document.createElement('label');
+            label.className = 'code-box'; label.title = c.text;
+            const box = document.createElement('input');
+            box.type = 'checkbox'; box.value = c.code; box.checked = codes.includes(c.code);
+            const text = document.createElement('span');
+            text.textContent = `${c.code} — ${c.short}`;
+            label.append(box, text);
+            return label;
+        }));
+    }
+    function updatePrimary() {
+        const codes = selectedCodes(), primary = codes[0], c = (criteria.exclusion || []).find(x => x.code === primary);
+        el('codeBoxes').querySelectorAll('.code-box').forEach(label => label.classList.toggle('primary', label.firstChild.value === primary));
+        el('primaryNote').textContent = primary
+            ? `Primary code, counted in PRISMA (the first in the protocol's order): ${primary}${c ? ' — ' + c.text : ''}` + (codes.length > 1 ? ` Also applies: ${codes.slice(1).join(', ')}.` : '')
+            : 'No criterion ticked: write the reason below.';
+    }
+    function composeReason(decision, pick, note) {
+        const mode = pickerMode(decision), codes = mode === 'exclusion' ? selectedCodes() : [];
+        if (codes.length) {
+            const [primary, ...others] = codes, c = pickerItems(mode).find(x => x.code === primary);
+            // A note that already starts with the codes ("EC6: ...") is not prefixed again.
+            const own = note.replace(new RegExp('^((' + codes.map(escapeRe).join('|') + ')(\\s*\\(also [^)]*\\))?\\s*[:.]\\s*)+', 'i'), '');
+            return `${primary}${others.length ? ` (also ${others.join(', ')})` : ''}: ${own || (c ? c.short : '')}`;
+        }
+        if (mode === 'tag' && pick) return `Include (${pick})` + (note ? `: ${note}` : '.');
+        return note;
+    }
+    function stripPrefix(reason, saved) {
+        let text = String(reason || '');
+        const codes = codesOf(saved);
+        if (codes.length) text = text.replace(new RegExp('^' + escapeRe(codes[0]) + '(\\s*\\(also [^)]*\\))?\\s*:\\s*'), '');
+        if (saved && saved.tag && text.startsWith(`Include (${saved.tag})`)) text = text.slice(`Include (${saved.tag})`.length).replace(/^[:.]\s*/, '');
+        return text;
+    }
+
+    function updatePicker(keep) {
+        // keep: the codes to tick (exclusion) or the tag to select (inclusion); undefined keeps the current choice.
+        const mode = pickerMode(el('decision').value), sel = el('criterion');
+        el('criterionGroup').style.display = mode === 'tag' ? '' : 'none';
+        el('codesGroup').style.display = mode === 'exclusion' ? '' : 'none';
+        if (mode === 'exclusion') renderCodeBoxes(keep === undefined ? selectedCodes() : Array.isArray(keep) ? keep : (keep ? [keep] : []));
+        if (mode === 'tag') {
+            const value = keep !== undefined ? keep : sel.value;
+            sel.replaceChildren(new Option('No tag', ''),
+                ...pickerItems(mode).map(c => { const o = new Option(`${c.code} — ${c.short}`, c.code); o.title = c.text; return o; }));
+            sel.value = pickerItems(mode).some(c => c.code === value) ? value : '';
+        }
+        updatePreview();
+    }
+    function updatePreview() {
+        const mode = pickerMode(el('decision').value), pick = mode === 'tag' ? el('criterion').value : '';
+        if (mode === 'exclusion') updatePrimary();
+        const c = mode === 'tag' ? pickerItems(mode).find(x => x.code === pick) : null;
+        el('criterionText').textContent = c ? c.text : '';
+        el('criterionText').style.display = c ? '' : 'none';
+        const text = mode ? composeReason(el('decision').value, pick, el('reason').value.trim()) : '';
+        el('reasonPreview').textContent = text ? 'Saved as: ' + text : '';
+        el('reasonPreview').style.display = text ? '' : 'none';
+        updateRequired();
+    }
+    function reasonRequired() {
+        // A reason must be typed only for exclusion or non-retrieval without a criterion picked.
+        const choice = el('decision').value, mode = pickerMode(choice);
+        return (choice === 'exclude' || choice === 'not_retrieved') && !composeReason(choice, mode === 'tag' ? el('criterion').value : '', '');
+    }
+    function updateRequired() {
+        const choice = el('decision').value, mode = pickerMode(choice), required = reasonRequired();
+        const label = el('reasonLabel');
+        label.textContent = required
+            ? (mode === 'exclusion' ? 'Reason: no criterion is ticked, so name it'
+                : choice === 'not_retrieved' ? 'Reason: why the report could not be retrieved' : 'Reason')
+            : (mode ? 'Why, in one sentence (optional)' : 'Reason (optional)');
+        if (required) {
+            const mark = document.createElement('span');
+            mark.className = 'req'; mark.setAttribute('aria-hidden', 'true'); mark.textContent = '*';
+            label.append(mark);
+        }
+        el('reason').setAttribute('aria-required', required ? 'true' : 'false');
+    }
 
     function render() {
         const rows = data.candidates;
@@ -124,13 +242,16 @@
             }
         } catch (e) { /* No usable report link was recorded. */ }
         el('decision').value = decision ? decision.decision : 'clear';
-        el('reason').value = decision ? decision.reason : '';
+        el('reason').value = decision ? stripPrefix(decision.reason, decision) : '';
+        updatePicker(decision ? (decision.decision === 'exclude' ? codesOf(decision) : (decision.tag || '')) : '');
         el('reasonError').textContent = '';
         el('reason').removeAttribute('aria-invalid');
         el('identityWarning').textContent = row.ambiguous ? 'This record has a missing or duplicate DOI/title identity. Resolve the duplicate before recording a decision.' : '';
         el('decision').disabled = row.ambiguous || saving;
         el('reason').disabled = row.ambiguous || saving;
         el('save').disabled = row.ambiguous || saving;
+        el('criterion').disabled = row.ambiguous || saving;
+        el('codeBoxes').querySelectorAll('input').forEach(box => { box.disabled = row.ambiguous || saving; });
         dirty = false;
     }
 
@@ -168,17 +289,22 @@
         el('reasonError').textContent = '';
         el('reason').removeAttribute('aria-invalid');
     }
-    el('decision').onchange = () => { dirty = true; clearReasonError(); };
-    el('reason').oninput = () => { dirty = true; clearReasonError(); };
+    el('decision').onchange = () => { dirty = true; clearReasonError(); updatePicker(''); };
+    el('reason').oninput = () => { dirty = true; clearReasonError(); updatePreview(); };
+    el('criterion').onchange = () => { dirty = true; clearReasonError(); updatePreview(); };
+    el('codeBoxes').addEventListener('change', () => { dirty = true; clearReasonError(); updatePreview(); });
     window.addEventListener('beforeunload', event => {
         if (dirty || saving) { event.preventDefault(); event.returnValue = ''; }
     });
     el('decisionForm').addEventListener('submit', async event => {
         event.preventDefault();
         if (!data || saving) return;
-        const choice = el('decision').value, reason = el('reason').value.trim();
+        const choice = el('decision').value, mode = pickerMode(choice), pick = mode === 'tag' ? el('criterion').value : '';
+        const codes = mode === 'exclusion' ? selectedCodes() : [];
+        const reason = composeReason(choice, pick, el('reason').value.trim());
         if ((choice === 'exclude' || choice === 'not_retrieved') && !reason) {
-            el('reasonError').textContent = 'Enter a reason for exclusion or non-retrieval.';
+            el('reasonError').textContent = mode === 'exclusion' ? 'Not saved. Missing: the reason (no criterion is ticked, so name it).'
+                : 'Not saved. Missing: the reason for ' + (choice === 'exclude' ? 'the exclusion.' : 'non-retrieval.');
             el('reason').setAttribute('aria-invalid', 'true');
             el('reason').focus();
             return;
@@ -187,13 +313,16 @@
         el('save').disabled = true;
         el('decision').disabled = true;
         el('reason').disabled = true;
+        el('criterion').disabled = true;
+        el('codeBoxes').querySelectorAll('input').forEach(box => { box.disabled = true; });
         el('prev').disabled = true;
         el('next').disabled = true;
         el('nextPending').disabled = true;
         try {
             const response = await fetch(base + '/full-text', {
                 method: 'PUT', headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({version: data.version, paperId: data.candidates[current].paperId, decision: choice, reason})
+                body: JSON.stringify(Object.assign({version: data.version, paperId: data.candidates[current].paperId, decision: choice, reason},
+                    codes.length ? {codes, criterion: codes[0]} : {}, mode === 'tag' && pick ? {tag: pick} : {}))
             });
             const result = await response.json();
             if (!response.ok) throw new Error(result.error || ('HTTP ' + response.status));
@@ -205,12 +334,15 @@
             el('save').disabled = false;
             el('decision').disabled = false;
             el('reason').disabled = false;
+            el('criterion').disabled = false;
+            el('codeBoxes').querySelectorAll('input').forEach(box => { box.disabled = false; });
             el('prev').disabled = current === 0;
             el('next').disabled = current === data.candidates.length - 1;
             el('nextPending').disabled = false;
             el('warning').textContent = 'Decision not saved: ' + e.message + ' Your input remains on this page.';
         }
     });
+    loadCriteria().then(() => { if (data && data.candidates && data.candidates.length) render(); });
     load();
 </script>
 {% endblock %}

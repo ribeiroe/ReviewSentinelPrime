@@ -10,7 +10,10 @@ The suite covers:
 - POST /search with mocked external APIs + dedup/filter logic
 - ZIP export correctness
 - AI screening provenance, reviewer–AI agreement and assessment templates
-- Run-scoped full-text and two-reviewer screening, adjudication and exports
+- Run-scoped full-text and two-reviewer screening, adjudication and exports, including exclusions with several criterion codes (primary code and all codes)
+- AI agent screening with a fake model server: the two agents, the re-check of joint exclusions, the optional verifier, calibration, audit, screening rules and worked examples
+- Review Protocol import from .md, .txt and .docx files
+- Language detection used by the fixed language rule
 - PRISMA guidance and consistency checks (Node.js tests)
 - Connector paging, retries (429/5xx/timeouts), truncation and the per-database coverage log for IEEE, Scopus, Springer, arXiv and OpenAlex (mocked APIs); exclude-term matching; year range at the database
 - Helper function unit tests
@@ -87,6 +90,9 @@ qa/
 │   ├── test_ai_provenance.py    # AI screening provenance / agreement tests
 │   ├── test_connector_coverage.py # Connector paging/retry/coverage + date-limit tests
 │   ├── test_full_text.py        # Full-text and two-reviewer screening tests
+│   ├── test_agent_screening.py  # AI agent screening (agents, re-check, verifier, calibration, audit)
+│   ├── test_protocol_import.py  # Review Protocol import from documents
+│   ├── test_language_detection.py # Language detection for the fixed language rule
 │   ├── test_prisma_guidance.cjs # PRISMA guidance and consistency checks
 │   ├── test_helpers.py          # build_query / build_arxiv_query unit tests
 │   └── test_edge_cases.py       # Negative / boundary / security tests

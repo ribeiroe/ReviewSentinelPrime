@@ -1,4 +1,4 @@
-# Review Sentinel Prime v2.4.0 — User Guide
+# Review Sentinel Prime v2.5.0 — User Guide
 
 ![Review Sentinel Prime logo](../../static/images/logo.png)
 
@@ -275,9 +275,9 @@ See the Manual → *Query Syntax Guide → Query check before searching*.
 
 ---
 
-### AI Assistant: "Can't reach the AI server" with Ollama or LM Studio
+### AI Assistant or AI agents: "Can't reach the AI server" with Ollama or LM Studio
 
-Inside Docker, `localhost` means the container, not your computer.
+The AI agents page uses the server addresses saved in **Settings → AI Screening Assistant**, so the same fix applies. Inside Docker, `localhost` means the container, not your computer.
 → In **Settings → AI Screening Assistant**, set the server address to `http://host.docker.internal:11434` (Ollama) or `http://host.docker.internal:1234/v1` (LM Studio), then click **Refresh list** and **Test & Save**.
 → Make sure Ollama / LM Studio is open on your computer (LM Studio: start the server in its *Developer* tab).
 → If it runs on another computer, use that computer's IP address instead.
@@ -296,4 +296,4 @@ If the app does not start at all, send the same details to the support team, wit
 
 ---
 
-Review Sentinel Prime v2.4.0 — Systematic Literature Review Automation Platform
+Review Sentinel Prime v2.5.0 — Systematic Literature Review Automation Platform

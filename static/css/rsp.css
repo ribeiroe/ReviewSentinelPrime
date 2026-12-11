@@ -428,6 +428,15 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 .view-btn:hover:not(.active) { background: var(--c-primary-lt); }
 
 /* ── Inline field errors ─────────────────────────────────────── */
+/* Required fields (label mark) and fields left empty on save */
+.req { color: var(--c-danger); font-weight: 700; margin-left: 0.2rem; }
+input[aria-invalid="true"], textarea[aria-invalid="true"], select[aria-invalid="true"],
+input[aria-invalid="true"]:focus, textarea[aria-invalid="true"]:focus, select[aria-invalid="true"]:focus,
+input[aria-invalid="true"]:hover:not(:disabled), textarea[aria-invalid="true"]:hover:not(:disabled), select[aria-invalid="true"]:hover:not(:disabled) {
+  border-color: var(--c-danger) !important;
+  box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.15) !important;
+}
+
 .field-error {
   color: var(--c-danger);
   font-size: var(--text-sm);
@@ -605,3 +614,23 @@ select:disabled {
     left: 0;
   }
 }
+
+/* ── Decision buttons (Include / Unsure / Exclude / Not retrieved) ────────
+   Outlined until chosen; the chosen one is filled, ringed and marked
+   "Selected", so the current choice is obvious at a glance. */
+.decision-btns .btn { border-width: 2px; opacity: 1; }
+.decision-btns .btn:not(.active) { background: var(--c-surface); }
+.decision-btns .btn-include:not(.active) { color: var(--c-success); border-color: #86efac; }
+.decision-btns .btn-exclude:not(.active) { color: var(--c-danger); border-color: #fca5a5; }
+.decision-btns .btn-unsure:not(.active) { color: var(--c-warning); border-color: #fcd34d; }
+.decision-btns .btn-not_retrieved:not(.active) { color: var(--c-text-2); border-color: var(--c-border); }
+.decision-btns .btn-include:not(.active):hover:not(:disabled) { background: var(--c-success-bg); border-color: var(--c-success); color: var(--c-success); }
+.decision-btns .btn-exclude:not(.active):hover:not(:disabled) { background: var(--c-danger-bg); border-color: var(--c-danger); color: var(--c-danger); }
+.decision-btns .btn-unsure:not(.active):hover:not(:disabled) { background: var(--c-warning-bg); border-color: var(--c-warning); color: var(--c-warning); }
+.decision-btns .btn-not_retrieved:not(.active):hover:not(:disabled) { background: var(--c-bg); border-color: var(--c-text-2); color: var(--c-text-2); }
+.decision-btns .btn.active, .decision-btns .btn.active:hover:not(:disabled) { color: #fff; }
+.decision-btns .btn-include.active, .decision-btns .btn-include.active:hover:not(:disabled) { background: var(--c-success); border-color: var(--c-success); box-shadow: 0 0 0 3px rgba(22,163,74,.3); }
+.decision-btns .btn-exclude.active, .decision-btns .btn-exclude.active:hover:not(:disabled) { background: var(--c-danger); border-color: var(--c-danger); box-shadow: 0 0 0 3px rgba(220,38,38,.3); }
+.decision-btns .btn-unsure.active, .decision-btns .btn-unsure.active:hover:not(:disabled) { background: var(--c-warning); border-color: var(--c-warning); box-shadow: 0 0 0 3px rgba(217,119,6,.3); }
+.decision-btns .btn-not_retrieved.active, .decision-btns .btn-not_retrieved.active:hover:not(:disabled) { background: var(--c-text-2); border-color: var(--c-text-2); box-shadow: 0 0 0 3px rgba(71,85,105,.25); }
+.decision-btns .btn.active::after { content: "✓ Selected"; font-size: .72rem; font-weight: 700; margin-left: .2rem; padding: .05rem .45rem; border-radius: 999px; background: rgba(255,255,255,.25); }

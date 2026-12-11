@@ -4,7 +4,7 @@
 
 ## A locally-run, browser-based tool for Systematic Literature Reviews — no cloud account required
 
-v2.4.0 · Python 3.12 · Flask 3.1 · Docker ready
+v2.5.0 · Python 3.12 · Flask 3.1 · Docker ready
 
 ---
 
@@ -36,6 +36,7 @@ v2.4.0 · Python 3.12 · Flask 3.1 · Docker ready
 | ▸ **Full-text screening** | Review T&A-included papers per run; record inclusions, exclusions with reasons, non-retrieval and deferred decisions. The PRISMA flow and replication ZIP reflect recorded decisions and pending papers. |
 | ▸ **Two-reviewer screening** | Optional per-run, per-stage reviewer decisions and adjudication. Labels are self-declared; identity and blinding are not enforced. Only resolved decisions count. |
 | ▸ **AI Screening Assistant** | Optional AI suggestions during T&A screening — run privately on your own computer (Ollama, LM Studio) or use an online service (OpenAI, Anthropic, Google Gemini, Groq, OpenRouter) — no special hardware needed. Anthropic (Claude) is connected through its native API with guaranteed-valid answers. Guided setup with automatic model list and one-click **Test & Save**; each service's settings are remembered. The reviewer accepts or overrides each suggestion, and accepted decisions carry model provenance that feeds the PRISMA item 8 automation-tool disclosure |
+| ▸ **AI agent screening** | Two AI agents screen every title and abstract independently as the two reviewers; papers both agents exclude or include are decided, an agent's *unsure* counts as include (an uncertain record goes on to full text), and papers one agent excludes while the other includes or is unsure go to you as adjudicator. The agents report on each criterion with words quoted from the paper and RSP derives the decision, so any doubt becomes *unsure*; a joint exclusion under a criterion with an exception is re-checked by each agent with reasoning on (or, if you add one, by an optional third agent — a verifier from another model family — that re-screens, blind and with reasoning on, every paper both agents agreed on), and fixed rules on the metadata remove earlier versions of published papers, non-English and editorial records when your criteria say so. Conflicts show a per-criterion comparison of the agents, can be decided one criterion at a time, and can become numbered screening rules (R1, R2, …) that the protocol, PRISMA item 5 and the agents' next screenings use; every exclusion keeps all the criteria that apply (ticked, or found by the agents), with a primary code (the first in the protocol's order) for PRISMA and the CSV columns primary_code and all_codes, and different codes on a joint exclusion are shown as a code note, not a conflict; Cohen's κ between the two reviewers or agents (include vs exclude) is shown and reported; your decided conflicts can also become worked examples (E1, E2, …: title, decision, criterion and note) that the agents receive with the criteria, and the agents see each record's keywords besides its title and abstract; Agent C's blind votes on the conflicts are recorded, never used, and compared with your decisions. A blind calibration sample you screen first measures how many relevant papers the agents would lose (recall with a 95% interval) before the full run; afterwards, a blind audit of a random sample of the papers both agents excluded reverses any you judge relevant and bounds how many relevant papers the agents' exclusions may still hold. PRISMA item 8 and the replication CSV record the agents' models, the calibration, the audit and who decided each paper. Recommended set-up: Gemma 4 31B as screener and Qwen 3.8 27B as inclusion advocate, without a verifier (see [Recommended AI agent set-up](#recommended-ai-agent-set-up)) |
 | ▸ **Results Hub** | Browse and download all local run snapshots (saved and ad-hoc) from a single page |
 | ▸ **Charts** | Publications per year (with trend line), abstract keyword frequency (top terms bar chart), venue, and document-type charts — all with PNG export |
 | ▸ **PRISMA 2020** | Auto-generated flow diagram; clickable stage and excluded cards; Snowballing / Other Sources; Review Protocol; evidence checklist with recorded evidence and drafts that require researcher confirmation |
@@ -57,9 +58,20 @@ v2.4.0 · Python 3.12 · Flask 3.1 · Docker ready
 2. Open **Full-text screening** for the same run. Only records included at title-and-abstract screening qualify. Record exclusions and reports not retrieved with reasons; pending and unsure papers are not final inclusions. Decisions for records that later become ineligible are retained but no longer counted.
 3. Optionally enable **Two-reviewer screening** separately for either stage *before* that stage has decisions. Matching definite decisions resolve automatically; disagreements and unsure decisions require adjudication. Reviewer labels are self-declared, and neither authentication nor blinding is enforced. AI suggestions are unavailable in this mode.
 4. On **PRISMA**, review the flow and consistency checks, then verify the evidence against the report. Add notes, confirm addressed checklist items and select **Save checklist**. Refresh evidence and reconfirm stale items after changes. Manual steps and other-source counts belong to the run; avoid counting full-text exclusions twice. The protocol is shared across runs.
-5. Export the replication package. Depending on the run, it includes `02_data/full_text_screening.csv`, `02_data/two_reviewer_screening.json`, `02_data/prisma_manual_evidence.json` and `05_evidence_checklist/researcher_checklist.json`. Manual other-source counts are not individual full-text records. Missing or mismatched checklist evidence is marked unverified, not automatically confirmed.
+5. Export the replication package. Depending on the run, it includes `02_data/full_text_screening.csv`, `02_data/two_reviewer_screening.json`, `02_data/prisma_manual_evidence.json` and `05_evidence_checklist/researcher_checklist.json`; with AI agent screening, also `03_protocol/agent_prompts.md`, `02_data/agent_screening.json`, `02_data/agent_calibration.csv` and `02_data/agent_audit.csv`. Manual other-source counts are not individual full-text records. Missing or mismatched checklist evidence is marked unverified, not automatically confirmed.
 
 Run data, screening decisions and run-specific checklist evidence are removed when the run is deleted or pruned. Older browser-only checklist notes and manual evidence can be imported explicitly after checking that they belong to the run; checklist confirmations are not imported.
+
+---
+
+## What's New in v2.5.0
+
+- **AI agent screening** — two AI agents screen every title and abstract as the two reviewers; you calibrate them on a blind sample first, decide only their disagreements, and audit a sample of the papers both excluded. An optional third agent can verify. See the [feature table](#features) and the [recommended set-up](#recommended-ai-agent-set-up).
+- **Exclusion criterion codes** — an exclusion keeps every criterion that applies, with a primary code (counted in PRISMA) and the CSV columns `primary_code` and `all_codes`.
+- **Screening rules and worked examples** — decided conflicts can become numbered rules (R1, R2, …) and worked examples (E1, E2, …) in the Review Protocol that the agents receive in later screenings.
+- **Review Protocol import** — fill the protocol from a `.md`, `.txt` or `.docx` document, or let the configured AI service read it.
+- **New recommended local models** — Qwen 3.5 9B, Gemma 4, gpt-oss and Qwen 3.8 replace the older suggestions in Settings and the one-click Ollama download; thinking is switched off for screening on Ollama.
+- **Replication package** — adds `03_protocol/agent_prompts.md`, `02_data/agent_screening.json`, `02_data/agent_calibration.csv` and `02_data/agent_audit.csv`, plus `decided_by` and `ai_agent_models` columns in the screening decisions CSV.
 
 ---
 
@@ -301,7 +313,7 @@ Each card has an inline **`ALL (AND)`** / **`ANY (OR)`** match mode dropdown:
 
 ## Tech Stack
 
-- **Backend:** Python 3.12, Flask 3.1, APScheduler 3.10, requests 2.32, Anthropic Python SDK 2.13 (only used when Claude is selected in the AI Screening Assistant)
+- **Backend:** Python 3.12, Flask 3.1, APScheduler 3.10, requests 2.32, Anthropic Python SDK 2.13 (only used when Claude is selected in the AI Screening Assistant or AI agent screening)
 - **Frontend:** Vanilla JS, Chart.js 4.4, html2canvas 1.4.1, Jinja2, Inter (Google Fonts)
 - **Deployment:** Docker & Compose, or direct Python
 - **Storage:** Local JSON files — no database server required
@@ -381,7 +393,24 @@ RSP is free and will remain free under the GNU General Public License v3.0. If i
 
 ## Note on AI Use
 
-RSP's only stage that uses a language model is the optional **AI Screening Assistant** (Settings → AI Screening Assistant), which suggests Include / Exclude / Unsure decisions during Title & Abstract screening. It is disabled by default. No other stage (search, filtering, PRISMA generation, export) uses a language model.
+RSP uses language models only in three optional features: the **AI Screening Assistant** (Settings → AI Screening Assistant), which suggests Include / Exclude / Unsure decisions for you to accept or override during Title & Abstract screening; **AI agent screening** (Screening → AI agents), where two agents screen every title and abstract (an optional third agent re-checks the papers both agreed on) and you decide their disagreements; and **Read it with AI instead** in the Review Protocol import, which asks the AI service from Settings to copy the protocol's fields out of your document when its headings cannot be read. All are off until you set them up or use them. No other stage (search, filtering, PRISMA generation, export) uses a language model.
+
+### Recommended AI agent set-up
+
+| Agent | Role | Recommended model |
+| --- | --- | --- |
+| A | Screener | Gemma 4 31B (`gemma4:31b`) |
+| B | Inclusion advocate | Qwen 3.8 27B (`qwen3.8:27b`) |
+| C | Verifier | None |
+
+Without a verifier, each agent re-checks its own exclusion, with reasoning on, when both exclude a paper under a criterion that has an exception. This set-up comes from a pilot on one review (94 records not used as worked examples, 17 of them relevant):
+
+- **Gemma 4 + Qwen 3.8, no verifier:** no relevant paper lost; 9 of the 94 records left to the adjudicator (worked out from the run with a verifier, leaving the verifier's step out).
+- **Adding a gpt-oss 20B verifier:** 20 records for the adjudicator, and no relevant paper recovered.
+- **The same model (Gemma 4 31B) as both agents:** only 2 records for the adjudicator, but the two agents agreed almost always (Cohen's κ 0.98) — one reviewer counted twice, not two independent reviewers — and the run took about three times as long as the Gemma 4 + Qwen 3.8 run.
+- **No re-check of joint exclusions:** a design that excluded on any joint exclusion lost 3 relevant papers, all saved by the exception written in the exclusion criterion. Write each exception on its criterion's line.
+
+On the AI agents page, **Use recommended set-up** fills these in (and offers to download a model Ollama does not have yet); the page warns when both agents use the same model or model family, and the run card lists the criteria that will be re-checked. These two models need about 24 GB of graphics memory, or a Mac with 48 GB or more. With less, choose two smaller models of different families (Settings lists them by memory) and judge them with the calibration sample. One pilot is not proof: always run the blind calibration on your own review before trusting a set-up.
 
 ### Setting up the AI Screening Assistant
 
@@ -393,7 +422,7 @@ RSP's only stage that uses a language model is the optional **AI Screening Assis
 3. Choose a model from the list (it fills in automatically once connected; *Other* lets you type a name).
 4. Click **Test & Save** — settings are saved only if the model answers correctly; otherwise a plain-language message explains what to fix.
 
-With Ollama selected, a **Download** button installs a recommended model (Qwen 2.5 7B, Gemma 3 12B or Gemma 3 27B) without using a terminal. In the model list, ★ marks recommended models and ⚠ marks ones to avoid (reasoning or very small models).
+With Ollama selected, a **Download** button installs a recommended model (Qwen 3.5 9B, Gemma 4 12B, gpt-oss 20B, Qwen 3.8 27B, Gemma 4 31B or gpt-oss 120B) without using a terminal. In the model list, ★ marks recommended models and ⚠ marks ones to avoid (very small models, online reasoning tiers, and image, audio or embedding models).
 
 During screening, online services require a one-time privacy confirmation, batch runs show an estimated time and cost first, and unreadable AI replies are retried once automatically. Every suggestion is recorded with vendor, model, suggested decision and confidence (even when overridden), and the Screening page and PRISMA items 8/23c report reviewer–AI agreement (% and Cohen's κ).
 

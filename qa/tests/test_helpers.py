@@ -138,3 +138,28 @@ class TestSmtpTlsContext:
 
         assert isinstance(ctx, FakeContext)
         assert loaded == []
+
+
+
+def test_include_terms_or_groups_express_one_term_from_each_group():
+    import app as rsp_app
+    docs = [
+        {"title": "LLMs for assurance cases", "abstract": ""},
+        {"title": "Safety case patterns", "abstract": "Manual GSN construction."},
+        {"title": "Large language models in finance", "abstract": "No assurance here."},
+        {"title": "Generating safety cases", "abstract": "We use a large language model."},
+    ]
+    filters = {"includeTerms": ['LLM | LLMs | "large language model"', '"assurance cases" | "safety cases" | GSN'],
+               "includeTermsMode": "all"}
+    prisma = {"screening": {}, "eligibility": {}}
+    kept = rsp_app._apply_post_filters([dict(d) for d in docs], filters, prisma)
+    assert [d["title"] for d in kept] == ["LLMs for assurance cases", "Generating safety cases"]
+    assert prisma["eligibility"]["must_include_terms"] == 2
+
+
+def test_exclude_terms_accept_or_groups():
+    import app as rsp_app
+    docs = [{"title": "Preface", "abstract": "x"}, {"title": "Front matter", "abstract": "y"}, {"title": "Real paper", "abstract": "z"}]
+    kept = rsp_app._apply_post_filters([dict(d) for d in docs], {"excludeTerms": ["preface | front matter"]},
+                                       {"screening": {}, "eligibility": {}})
+    assert [d["title"] for d in kept] == ["Real paper"]

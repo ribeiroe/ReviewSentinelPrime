@@ -743,9 +743,14 @@
             <div class="card">
                 <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.5rem;">
                     <h2 style="margin:0;border:none;padding:0;">Review Protocol</h2>
-                    <button class="btn btn-neutral btn-sm" id="protocolToggle" onclick="toggleProtocolForm()">+ Show</button>
+                    <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
+                        <button class="btn btn-neutral btn-sm" id="protocolImportBtn" type="button" onclick="document.getElementById('protocolImportFile').click()" title="Fill the fields below from your protocol document (.md, .txt or .docx). Nothing is saved until you click Save Protocol."><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v8"/><polyline points="5,7 8,10 11,7"/><path d="M3 11v2a1 1 0 001 1h8a1 1 0 001-1v-2"/></svg> Import from file</button>
+                        <input type="file" id="protocolImportFile" accept=".md,.markdown,.txt,.docx" style="display:none;">
+                        <button class="btn btn-neutral btn-sm" id="protocolToggle" onclick="toggleProtocolForm()">+ Show</button>
+                    </div>
                 </div>
                 <p style="font-size:0.82rem;color:#666;margin:0.5rem 0 0;">Review-level facts no search can infer — research questions, registration, reviewer team, synthesis and risk-of-bias methods, funding. These provide evidence for the checklist but do not confirm reporting. They are exported with the replication package (<code>03_protocol/review_protocol.json</code>).</p>
+                <div id="protocolImportNote" style="display:none;margin-top:1rem;padding:0.85rem 1rem;border-radius:var(--r-md);border:1px solid var(--c-border);background:var(--c-bg);font-size:0.85rem;line-height:1.5;"></div>
                 <div id="protocolForm" style="display:none;margin-top:1rem;">
                     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:0.9rem;">
                         <div>
@@ -759,6 +764,26 @@
                         <div>
                             <label for="protoOutcomes" style="font-weight:600;font-size:0.85rem;">Outcomes / data items sought <span style="color:#888;font-weight:400;">(item 10a)</span></label>
                             <textarea id="protoOutcomes" rows="3" placeholder="e.g. reported development practices, evaluation metrics, tool support…" style="width:100%;box-sizing:border-box;"></textarea>
+                        </div>
+                        <div>
+                            <label for="protoInclusion" style="font-weight:600;font-size:0.85rem;">Inclusion criteria <span style="color:#888;font-weight:400;">(item 5)</span></label>
+                            <textarea id="protoInclusion" rows="3" placeholder="e.g. primary empirical studies; peer-reviewed; industrial or academic setting…" style="width:100%;box-sizing:border-box;"></textarea>
+                        </div>
+                        <div>
+                            <label for="protoExclusion" style="font-weight:600;font-size:0.85rem;">Exclusion criteria <span style="color:#888;font-weight:400;">(item 5)</span></label>
+                            <textarea id="protoExclusion" rows="3" placeholder="e.g. secondary studies; position papers; not in English…" style="width:100%;box-sizing:border-box;"></textarea>
+                        </div>
+                        <div>
+                            <label for="protoRulings" style="font-weight:600;font-size:0.85rem;">Screening rules <span style="color:#888;font-weight:400;">(item 5; decision rules agreed during screening, one per line: R1, R2, …)</span></label>
+                            <textarea id="protoRulings" rows="3" placeholder="e.g. R1: An LLM that builds or checks an assurance case meets IC3, even when the system assured is AI." style="width:100%;box-sizing:border-box;"></textarea>
+                        </div>
+                        <div>
+                            <label for="protoExamples" style="font-weight:600;font-size:0.85rem;">Worked examples for the AI agents <span style="color:#888;font-weight:400;">(optional; papers you decided, one per line: E1, E2, …; fill them from a run's decided conflicts on its AI agents page)</span></label>
+                            <textarea id="protoExamples" rows="3" placeholder="e.g. E1 [doi:10.1234/abc]: &quot;Paper title&quot; → exclude (EC6): no safety-critical context" style="width:100%;box-sizing:border-box;"></textarea>
+                        </div>
+                        <div>
+                            <label for="protoTags" style="font-weight:600;font-size:0.85rem;">Tags for included studies <span style="color:#888;font-weight:400;">(optional; one per line, e.g. core: meets IC3; offered when you include a paper)</span></label>
+                            <textarea id="protoTags" rows="3" placeholder="e.g. core: meets IC3 in safety-critical development&#10;context: EC1 exception" style="width:100%;box-sizing:border-box;"></textarea>
                         </div>
                         <div>
                             <label for="protoScreening" style="font-weight:600;font-size:0.85rem;">Screening process notes <span style="color:#888;font-weight:400;">(items 8–9)</span></label>
@@ -895,15 +920,15 @@
                         const run = selectedSearchId ? selectedRun : await resp.json();
                         if (!run.error && !checklistReady) {
                             const decisions = run.screeningDecisions || {};
-                            let inc = 0, exc = 0, uns = 0, aiAssisted = 0;
+                            let inc = 0, exc = 0, uns = 0, aiAssisted = 0, agentDecided = 0, agentAdjudicated = 0;
                             const reasonCounts = {};
-                            const aiModels = {};
+                            const aiModels = {}, agentModels = {};
                             Object.values(decisions).forEach(d => {
                                 if (!d || typeof d !== 'object') return;
                                 if (d.decision === 'include') inc++;
                                 else if (d.decision === 'exclude') {
                                     exc++;
-                                    const r = (d.reason || '').trim() || 'No reason given';
+                                    const r = _exclusionReasonKey(d);
                                     reasonCounts[r] = (reasonCounts[r] || 0) + 1;
                                 }
                                 else if (d.decision === 'unsure') uns++;
@@ -911,12 +936,17 @@
                                     aiAssisted++;
                                     if (d.aiModel) aiModels[d.aiModel] = true;
                                 }
+                                if (d.decidedBy === 'agents') {
+                                    agentDecided++;
+                                    (d.aiModels || []).forEach(m => { if (m) agentModels[m] = true; });
+                                } else if (d.decidedBy === 'adjudicator') agentAdjudicated++;
                             });
                             const total = (run.docs || []).length;
                             const screened = inc + exc + uns;
                             const pid = d => d.doi ? 'doi:' + d.doi.toLowerCase().trim() : 'title:' + (d.title || '').toLowerCase().trim();
                             const incDocs = (run.docs || []).filter(d => (decisions[pid(d)] || {}).decision === 'include');
                             prisma.taScreening = { screened, included: inc, excluded: exc, unsure: uns, total, runId, reasonCounts, aiAssisted, aiModels: Object.keys(aiModels),
+                                agentDecided, agentAdjudicated, agentModels: Object.keys(agentModels),
                                 aiAgreement: _aiAgreementStats(Object.values(decisions)),
                                 includedChars: _studyCharacteristics(incDocs) };
                             // Persist so PRISMA page shows up-to-date data without server round-trip next time
@@ -934,6 +964,73 @@
 
         // ── Review Protocol: server-persisted review-level facts ──
         let reviewProtocol = {};
+
+        // PRISMA item 8 disclosure for screening by two LLM agents with a human adjudicator.
+        // Protocol 9.1: Cohen's kappa on include versus exclude; agreement on the primary exclusion code as a second measure.
+        function _twoReviewerAgreementText(ag, who) {
+            let d = `Agreement between ${who} before adjudication, on include versus exclude (an uncertain answer counted as include): ` +
+                `${ag.agree} of ${ag.n} records, Cohen's κ = ${Number(ag.kappa).toFixed(2)}.`;
+            if (ag.jointExclusions) d += ` Of the ${ag.jointExclusions} records both excluded with criterion codes, ${ag.samePrimaryCode} had the same primary exclusion code and ${ag.sharedCode} shared at least one code; each exclusion records every applicable code and is counted under its primary code, the first applicable in the protocol's order of application.`;
+            return d;
+        }
+        function _agentScreeningText(ta) {
+            const ag = ta.agentScreening;
+            const models = ag && ag.agents
+                ? `screener (A): ${ag.agents.A.model}; inclusion advocate (B): ${ag.agents.B.model}`
+                : ((ta.agentModels || []).join(', ') || 'models not recorded');
+            let d = `Automation tool: title and abstract screening used two LLM agents in RSP that screened each record independently (${models}). ` +
+                `${ta.agentDecided || 0} decision${ta.agentDecided === 1 ? ' was' : 's were'} final because both agents gave the same definite decision; ` +
+                `${ta.agentAdjudicated || 0} disagreement${ta.agentAdjudicated === 1 ? '' : 's'} or unsure record${ta.agentAdjudicated === 1 ? ' was' : 's were'} decided by a human adjudicator.`;
+            if (ag && ag.method) {
+                d += ' Each agent reported on the eligibility criteria with words quoted from the title or abstract, and RSP derived its decision: exclusion only on a criterion met with quoted evidence and no applicable exception, inclusion only when the inclusion criteria were met with nothing in doubt, otherwise unsure.';
+                if (!['criteria-v2', 'criteria-v3'].includes(ag.method)) d += ' Each agent saw the record\'s title, keywords and abstract.';
+                if (ag.examples) d += ` The agents' instructions also included ${ag.examples} worked example${ag.examples === 1 ? '' : 's'}: papers the reviewer had already decided, with the decision, the criterion and a short note.`;
+                if (ag.method !== 'criteria-v2') d += ' An unsure answer counted as an inclusion, since an uncertain record goes on to full-text screening; a record one agent excluded and the other included or was unsure about went to the human adjudicator.';
+            }
+            const st = (ag && ag.summary) || {};
+            if (ag && ag.agents && ag.agents.C) {
+                d += ` A third agent, the verifier (C: ${ag.agents.C.model}), screened, blind and with reasoning enabled, every record both agents excluded or both included; ` +
+                    `${st.exclusionsNotUpheld || 0} joint exclusion${st.exclusionsNotUpheld === 1 ? '' : 's'} it did not confirm and ${st.inclusionsNotUpheld || 0} joint inclusion${st.inclusionsNotUpheld === 1 ? '' : 's'} it excluded went to the human adjudicator.`;
+            } else if (st.exclusionsNotUpheld) {
+                d += ` When both agents excluded a record under a criterion with an exception, each re-checked its exclusion with reasoning enabled; ${st.exclusionsNotUpheld} record${st.exclusionsNotUpheld === 1 ? ' was' : 's were'} sent to the human adjudicator as a result.`;
+            }
+            if (st.conflictVotes) {
+                d += ` The verifier also recorded a blind vote on ${st.conflictVotes} conflict${st.conflictVotes === 1 ? '' : 's'}; the votes were not used for any decision and were compared afterwards with the adjudicator's decisions.`;
+            }
+            if (st.agreement) d += ' ' + _twoReviewerAgreementText(st.agreement, 'the two agents');
+            if (st.ruleExcluded) {
+                d += ` ${st.ruleExcluded} record${st.ruleExcluded === 1 ? ' was' : 's were'} excluded before the agents by fixed rules on the record metadata (earlier versions of a published record in the same search, records in another language, editorial or front-matter records), citing the protocol's criteria.`;
+            }
+            const c = ag && ag.calibration;
+            if (c && c.relevant > 0) {
+                const ci = c.recallCI ? `, 95% CI ${Math.round(c.recallCI[0] * 100)}–${Math.round(c.recallCI[1] * 100)}%` : '';
+                d += ` Calibration: the human reviewer first screened a random sample of ${c.n} records blind; the agent pair kept ${c.relevant - c.missed} of ${c.relevant} records the reviewer judged relevant or unsure (recall ${Math.round(c.recall * 100)}%${ci}).`;
+                if (!ag.calibrationMatches) d += ' The calibration used different agent settings or criteria from the full screening.';
+            } else if (c) {
+                d += ` A calibration sample of ${c.n} records is recorded, but the human reviewer judged none of them relevant, so recall could not be measured.`;
+            } else if (ag) {
+                // Only state an absence once the server has reported on calibration.
+                d += ' No calibration of the agents against human screening is recorded for this run.';
+            }
+            const au = ag && ag.audit;
+            if (au) {
+                const upper = (au.upper * 100).toFixed(au.upper < 0.1 ? 1 : 0);
+                const found = au.found
+                    ? ` judged ${au.found} relevant or unsure; these were reversed and passed to full-text screening`
+                    : ' found none relevant';
+                if (!au.unaudited) {
+                    d += ` Audit: after the full run, the human reviewer screened all ${au.population} records both agents excluded and${found}.`;
+                } else {
+                    d += ` Audit: after the full run, the human reviewer screened a random sample of ${au.n} of the ${au.population} records both agents excluded and${found}` +
+                        ` (one-sided 95% upper bound on the share of relevant records among the agents' joint exclusions: ${upper}%, at most about ${au.maxRemaining} of the ${au.unaudited} records not audited).`;
+                }
+            } else if (ag && ag.auditInProgress) {
+                d += ' An audit of the records both agents excluded is in progress.';
+            } else if (ag) {
+                d += ' No audit of the records both agents excluded is recorded.';
+            }
+            return d;
+        }
 
         // Reviewer-vs-AI agreement with Cohen's kappa over the 3 decision classes.
         function _aiAgreementStats(decisions) {
@@ -970,6 +1067,111 @@
             return `Reviewer–AI agreement: the AI suggested a decision for ${ag.n} record${ag.n === 1 ? '' : 's'}; the reviewer's final decision matched in ${ag.agree} (${ag.pct}%), Cohen's κ = ${ag.kappa.toFixed(2)}.`;
         }
 
+        // ── Import the protocol from a document ─────────────────────────────
+        const PROTOCOL_IMPORT_FIELDS = {
+            researchQuestions: ['protoRQ', 'Research question(s) / objectives'],
+            rationale: ['protoRationale', 'Rationale'],
+            outcomes: ['protoOutcomes', 'Outcomes / data items'],
+            inclusionCriteria: ['protoInclusion', 'Inclusion criteria'],
+            exclusionCriteria: ['protoExclusion', 'Exclusion criteria'],
+            screeningTags: ['protoTags', 'Tags for included studies'],
+            screeningProcess: ['protoScreening', 'Screening process notes'],
+        };
+        let protocolImportUndo = null, protocolImportFile = null;
+        const escHtml = t => String(t == null ? '' : t).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+        function markProtocolField(id, color) {
+            const node = document.getElementById(id);
+            if (color) node.style.setProperty('border-color', color, 'important');
+            else node.style.removeProperty('border-color');
+        }
+        function clearProtocolImport() {
+            Object.values(PROTOCOL_IMPORT_FIELDS).forEach(([id]) => markProtocolField(id, null));
+            document.getElementById('protocolImportNote').style.display = 'none';
+            protocolImportUndo = null;
+        }
+        function undoProtocolImport() {
+            if (protocolImportUndo) Object.entries(protocolImportUndo).forEach(([id, value]) => { document.getElementById(id).value = value; });
+            clearProtocolImport();
+            showToast('Import undone: the fields are back as they were.', 'success');
+        }
+        async function importProtocolFile(file, mode) {
+            const note = document.getElementById('protocolImportNote');
+            const fd = new FormData();
+            fd.append('file', file);
+            if (mode) fd.append('mode', mode);
+            note.style.display = '';
+            note.textContent = mode === 'ai' ? 'Reading the protocol with the AI service… this can take a minute on a local model.' : 'Reading the protocol…';
+            let out;
+            try {
+                const resp = await fetch('/api/protocol/import', {method: 'POST', body: fd});
+                out = await resp.json();
+                if (!resp.ok) throw new Error(out.error || ('HTTP ' + resp.status));
+            } catch (e) {
+                note.innerHTML = `<strong style="color:var(--c-danger);">Could not import ${escHtml(file.name)}:</strong> ${escHtml(e.message)}`;
+                return;
+            }
+            if (document.getElementById('protocolForm').style.display === 'none') toggleProtocolForm();
+            if (!protocolImportUndo) protocolImportUndo = Object.fromEntries(Object.values(PROTOCOL_IMPORT_FIELDS).map(([id]) => [id, document.getElementById(id).value]));
+            const imported = [], kept = [];
+            Object.entries(PROTOCOL_IMPORT_FIELDS).forEach(([field, [id, label]]) => {
+                const node = document.getElementById(id);
+                if (out.fields[field] != null) {
+                    node.value = out.fields[field];
+                    markProtocolField(id, 'var(--c-success)');
+                    imported.push(`<li><strong>${escHtml(label)}</strong> ← ${escHtml(out.sources[field] || '')}</li>`);
+                } else if (node.value.trim()) {
+                    markProtocolField(id, 'var(--c-warning)');
+                    kept.push(escHtml(label));
+                } else {
+                    markProtocolField(id, null);
+                }
+            });
+            const how = out.mode === 'ai' ? `by the AI service (${escHtml(out.aiService.model)})` : 'from its headings';
+            let html = `<p style="margin:0 0 .4rem;"><strong>Filled from ${escHtml(file.name)}, ${how}.</strong> Nothing is saved yet: check the fields (green), edit them if needed, then click <em>Save Protocol</em>.</p>`;
+            html += imported.length ? `<ul style="margin:.25rem 0 .5rem 1.1rem;padding:0;">${imported.join('')}</ul>` : '<p style="margin:.25rem 0;">No field could be recognised.</p>';
+            if (kept.length) html += `<p style="margin:.25rem 0;color:#92400e;">Not found in the file, so kept from the current protocol (amber): ${kept.join(', ')}. Clear them if they belong to another review.</p>`;
+            (out.warnings || []).forEach(w => { html += `<p style="margin:.25rem 0;color:#92400e;">${escHtml(w)}</p>`; });
+            html += '<div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.5rem;">';
+            if (out.mode !== 'ai' && out.aiService && out.aiService.enabled)
+                html += `<button type="button" class="btn btn-neutral btn-sm" id="protocolImportAi">Read it with AI instead (${escHtml(out.aiService.model)})</button>`;
+            html += '<button type="button" class="btn btn-neutral btn-sm" id="protocolImportUndo">Undo import</button></div>';
+            note.innerHTML = html;
+            document.getElementById('protocolImportUndo').onclick = undoProtocolImport;
+            const aiBtn = document.getElementById('protocolImportAi');
+            if (aiBtn) aiBtn.onclick = () => {
+                if (!out.aiService.local && !confirm(`The whole protocol text will be sent to ${out.aiService.vendor} (${out.aiService.model}), an online service. Continue?`)) return;
+                importProtocolFile(protocolImportFile, 'ai');
+            };
+        }
+        document.getElementById('protocolImportFile').addEventListener('change', event => {
+            const file = event.target.files && event.target.files[0];
+            event.target.value = '';
+            if (!file) return;
+            protocolImportFile = file;
+            importProtocolFile(file);
+        });
+
+        // Exclusions are counted by the criterion code they rest on (EC1, EC2, ...), as PRISMA
+        // reports them; a reason without a code is counted as written.
+        function _criterionLabels() {
+            const labels = {};
+            String((reviewProtocol && reviewProtocol.exclusionCriteria) || '').split('\n').forEach(line => {
+                const m = /^\s*(?:[-*•]\s*)?([A-Za-z]{1,4}\s?\d{1,3})\s*[:.)]\s*(.*)$/.exec(line);
+                if (m) {
+                    const text = m[2].replace(/^[—–-]\s*/, '').split(/\s+[—–]\s+|\. /)[0].replace(/\.$/, '');
+                    labels[m[1].replace(/\s/g, '').toUpperCase()] = text.length > 70 ? text.slice(0, 70).replace(/\s+\S*$/, '') + '…' : text;
+                }
+            });
+            return labels;
+        }
+        function _exclusionReasonKey(d) {
+            const reason = (d.reason || '').trim();
+            const code = String(d.criterion || ((/^\s*([A-Z]{1,3}\s?-?\d{1,3})\b/.exec(reason) || [])[1] || '')).replace(/[\s-]/g, '').toUpperCase();
+            if (!code) return reason || 'No reason given';
+            const label = _criterionLabels()[code];
+            return label ? `${code} (${label})` : code;
+        }
+
         function toggleProtocolForm() {
             const form = document.getElementById('protocolForm');
             const btn = document.getElementById('protocolToggle');
@@ -982,6 +1184,11 @@
             document.getElementById('protoRQ').value = pr.researchQuestions || '';
             document.getElementById('protoRationale').value = pr.rationale || '';
             document.getElementById('protoOutcomes').value = pr.outcomes || '';
+            document.getElementById('protoInclusion').value = pr.inclusionCriteria || '';
+            document.getElementById('protoExclusion').value = pr.exclusionCriteria || '';
+            document.getElementById('protoRulings').value = pr.screeningRulings || '';
+            document.getElementById('protoTags').value = pr.screeningTags || '';
+            document.getElementById('protoExamples').value = pr.screeningExamples || '';
             document.getElementById('protoScreening').value = pr.screeningProcess || '';
             document.getElementById('protoReviewers').value = pr.reviewers || 1;
             document.getElementById('protoRegistered').value = pr.registered ? 'yes' : 'no';
@@ -1005,6 +1212,11 @@
                 researchQuestions: document.getElementById('protoRQ').value.trim(),
                 rationale: document.getElementById('protoRationale').value.trim(),
                 outcomes: document.getElementById('protoOutcomes').value.trim(),
+                inclusionCriteria: document.getElementById('protoInclusion').value.trim(),
+                exclusionCriteria: document.getElementById('protoExclusion').value.trim(),
+                screeningRulings: document.getElementById('protoRulings').value.trim(),
+                screeningTags: document.getElementById('protoTags').value.trim(),
+                screeningExamples: document.getElementById('protoExamples').value.trim(),
                 screeningProcess: document.getElementById('protoScreening').value.trim(),
                 reviewers: parseInt(document.getElementById('protoReviewers').value, 10) || 1,
                 registered: document.getElementById('protoRegistered').value === 'yes',
@@ -1030,6 +1242,7 @@
                 if (!resp.ok) throw new Error('HTTP ' + resp.status);
                 reviewProtocol = (await resp.json()).protocol || payload;
                 showToast('Protocol saved — checklist updated.', 'success');
+                clearProtocolImport();
                 if (prisma && prisma.identification) renderChecklist(prisma, formState);
                 refreshChecklistEvidence();
             } catch (e) {
@@ -1651,6 +1864,7 @@
                     <div class="box-title">Full-text decisions</div>
                     <div class="box-count">${fullText.included.toLocaleString()}</div>
                     <div class="box-detail">${fullText.included} included | ${fullText.excluded} excluded | ${fullText.notRetrieved} not retrieved | ${fullText.unsure} unsure | ${fullText.pending} pending</div>
+                    ${(fullText.exclusionReasons || []).length ? `<div class="box-detail">Reports excluded: ${fullText.exclusionReasons.map(r => `${String(r.reason).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]))} (n = ${r.count})`).join('; ')}</div>` : ''}
                     <div class="box-desc">Only title and abstract inclusions are candidates. Other-source counts are not assessed here.</div>
                 </div></div></div>`;
                 html += `<div class="flow-arrow"><svg width="20" height="20" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="2" x2="8" y2="12"/><polyline points="4,8 8,13 12,8"/></svg></div>`;
@@ -2042,7 +2256,14 @@
                         ? `Research objective inferred from keyword query: "${kw}". Add your formal research question(s) in the Review Protocol form above to complete this item.`
                         : 'No keyword query recorded. Please state the explicit objective(s) or research question(s) the review addresses.';
                 })()},
-                '5':   {s: hasFilter?'yes':'partial', d: eligStr()},
+                '5':   (() => {
+                    const crit = [];
+                    if (proto.inclusionCriteria) crit.push(`Inclusion criteria (from Review Protocol): ${proto.inclusionCriteria}`);
+                    if (proto.exclusionCriteria) crit.push(`Exclusion criteria (from Review Protocol): ${proto.exclusionCriteria}`);
+                    if (proto.screeningRulings) crit.push(`Screening rules agreed during screening, which refine the criteria (from Review Protocol): ${proto.screeningRulings.split('\n').map(l => l.trim()).filter(Boolean).join('; ')}`);
+                    if (!crit.length) return {s: hasFilter?'yes':'partial', d: eligStr()};
+                    return {s: 'yes', d: crit.join(' | ') + (hasFilter ? ' | Automated search filters — ' + eligStr() : '')};
+                })(),
                 '6':   {s: dbs.length?'yes':'no',     d: (() => {
                     if (!dbs.length) return 'No per-database search records available. Confirm the information sources and search dates.';
                     const dbCounts = p.identification?.databases || {};
@@ -2076,6 +2297,8 @@
                             d += ` Automation tool: ${ta.aiAssisted} of these decisions were accepted from suggestions generated by the RSP AI Screening Assistant (model: ${models}); every suggestion was reviewed and confirmed by the human reviewer.`;
                         }
                         if (ta.aiAgreement) d += ' ' + _agreementText(ta.aiAgreement);
+                        if (ta.agentDecided > 0 || ta.agentAdjudicated > 0 || ta.agentScreening) d += ' ' + _agentScreeningText(ta);
+                        if (ta.reviewerAgreement && ta.reviewerAgreement['title-abstract']) d += ' Title and abstract screening: ' + _twoReviewerAgreementText(ta.reviewerAgreement['title-abstract'], 'the two reviewers');
                     }
                     d += ' ' + PrismaGuidance.reviewerEvidence(proto);
                     if (proto.screeningProcess) d += ` Process notes (from Review Protocol): ${proto.screeningProcess}`;
@@ -2166,7 +2389,9 @@
                     }
                     const ft = p.fullTextScreening;
                     if (ft && ft.excludedRecords.length) {
-                        d += ` | Full-text exclusions (sample): ${ft.excludedRecords.slice(0, 3).map(row => _fmtCitation(row.paper) + ' — ' + row.reason).join('; ')}. Complete decisions and reasons are in full_text_screening.csv.`;
+                        const byReason = (ft.exclusionReasons || []).map(r => `${r.reason} (n = ${r.count})`).join('; ');
+                        d += byReason ? ` | Reports excluded at full text, by reason: ${byReason}.` : '';
+                        d += ` Examples: ${ft.excludedRecords.slice(0, 3).map(row => _fmtCitation(row.paper) + ' — ' + row.reason).join('; ')}. Complete decisions and reasons are in full_text_screening.csv.`;
                     }
                     if (ft && (ft.screened > 0 || ft.dualReview)) {
                         d += ` Full-text decisions: ${ft.included} included, ${ft.excluded} excluded, ${ft.notRetrieved} not retrieved, ${ft.unsure} unsure and ${ft.pending} pending. Verify citations and reasons against the report.`;
@@ -2445,22 +2670,29 @@
                 if (epoch !== checklistEpoch) return;
                 const decisions = result.screeningDecisions || {};
                 const screenedDocs = result.screeningDocs || [];
-                const counts = {include: 0, exclude: 0, unsure: 0}, reasons = {}, models = {};
-                let aiAssisted = 0;
+                const counts = {include: 0, exclude: 0, unsure: 0}, reasons = {}, models = {}, agentModels = {};
+                let aiAssisted = 0, agentDecided = 0, agentAdjudicated = 0;
                 Object.values(decisions).forEach(d => {
                     if (!d || !(d.decision in counts)) return;
                     counts[d.decision]++;
                     if (d.decision === 'exclude') {
-                        const reason = (d.reason || '').trim() || 'No reason given';
+                        const reason = _exclusionReasonKey(d);
                         reasons[reason] = (reasons[reason] || 0) + 1;
                     }
                     if (d.aiAssisted) { aiAssisted++; if (d.aiModel) models[d.aiModel] = true; }
+                    if (d.decidedBy === 'agents') {
+                        agentDecided++;
+                        (d.aiModels || []).forEach(m => { if (m) agentModels[m] = true; });
+                    } else if (d.decidedBy === 'adjudicator') agentAdjudicated++;
                 });
                 const pid = d => d.doi ? 'doi:' + d.doi.toLowerCase().trim() : 'title:' + (d.title || '').toLowerCase().trim();
                 prisma.taScreening = {runId: prisma.runId, total: screenedDocs.length,
                     screened: counts.include + counts.exclude + counts.unsure, included: counts.include,
                     excluded: counts.exclude, unsure: counts.unsure, reasonCounts: reasons, aiAssisted,
                     aiModels: Object.keys(models), aiAgreement: _aiAgreementStats(Object.values(decisions)),
+                    agentDecided, agentAdjudicated, agentModels: Object.keys(agentModels),
+                    agentScreening: result.agentScreening || null,
+                    reviewerAgreement: result.reviewerAgreement || null,
                     includedChars: _studyCharacteristics(screenedDocs.filter(d => (decisions[pid(d)] || {}).decision === 'include'))};
                 prisma.fullTextScreening = result.fullText;
                 if (!checklistDirty) {
