@@ -6,6 +6,36 @@
         h1 { text-align: center; margin-bottom: 0.5rem; color: #2c3e50; font-size: 1.8rem; }
         .subtitle { text-align: center; color: #666; margin-bottom: 2rem; font-size: 1.05rem; }
 
+        .protocol-form-grid {
+            display: grid;
+            gap: 0.9rem;
+        }
+        .protocol-form-grid--wide {
+            grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+        }
+        .protocol-form-grid--compact {
+            grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+        }
+        .protocol-form-grid > div {
+            display: flex;
+            flex-direction: column;
+            min-width: 0;
+        }
+        .protocol-form-grid--compact label {
+            display: block;
+            min-height: 2.8em;
+            line-height: 1.4;
+            margin-bottom: 0.25rem;
+        }
+        .protocol-form-grid input,
+        .protocol-form-grid select,
+        .protocol-form-grid textarea {
+            min-width: 0;
+        }
+        .protocol-form-grid .protocol-full-row {
+            grid-column: 1 / -1;
+        }
+
         .cl-notice {
             border: 1px solid var(--c-border);
             border-radius: var(--r-sm);
@@ -752,7 +782,7 @@
                 <p style="font-size:0.82rem;color:#666;margin:0.5rem 0 0;">Review-level facts no search can infer — research questions, registration, reviewer team, synthesis and risk-of-bias methods, funding. These provide evidence for the checklist but do not confirm reporting. They are exported with the replication package (<code>03_protocol/review_protocol.json</code>).</p>
                 <div id="protocolImportNote" style="display:none;margin-top:1rem;padding:0.85rem 1rem;border-radius:var(--r-md);border:1px solid var(--c-border);background:var(--c-bg);font-size:0.85rem;line-height:1.5;"></div>
                 <div id="protocolForm" style="display:none;margin-top:1rem;">
-                    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:0.9rem;">
+                    <div class="protocol-form-grid protocol-form-grid--wide">
                         <div>
                             <label for="protoRQ" style="font-weight:600;font-size:0.85rem;">Research question(s) / objectives <span style="color:#888;font-weight:400;">(items 3–4)</span></label>
                             <textarea id="protoRQ" rows="3" placeholder="RQ1: … RQ2: …" style="width:100%;box-sizing:border-box;"></textarea>
@@ -785,12 +815,12 @@
                             <label for="protoTags" style="font-weight:600;font-size:0.85rem;">Tags for included studies <span style="color:#888;font-weight:400;">(optional; one per line, e.g. core: meets IC3; offered when you include a paper)</span></label>
                             <textarea id="protoTags" rows="3" placeholder="e.g. core: meets IC3 in safety-critical development&#10;context: EC1 exception" style="width:100%;box-sizing:border-box;"></textarea>
                         </div>
-                        <div>
+                        <div class="protocol-full-row">
                             <label for="protoScreening" style="font-weight:600;font-size:0.85rem;">Screening process notes <span style="color:#888;font-weight:400;">(items 8–9)</span></label>
                             <textarea id="protoScreening" rows="3" placeholder="e.g. disagreements resolved by discussion…" style="width:100%;box-sizing:border-box;"></textarea>
                         </div>
                     </div>
-                    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:0.9rem;margin-top:0.9rem;">
+                    <div class="protocol-form-grid protocol-form-grid--compact" style="margin-top:0.9rem;">
                         <div>
                             <label for="protoReviewers" style="font-weight:600;font-size:0.85rem;">Reviewers <span style="color:#888;font-weight:400;">(items 8–9)</span></label>
                             <input type="number" id="protoReviewers" min="1" value="1" style="width:100%;box-sizing:border-box;">
@@ -825,12 +855,12 @@
                             </select>
                         </div>
                     </div>
-                    <div id="protoRegFields" style="display:none;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:0.9rem;margin-top:0.9rem;">
+                    <div id="protoRegFields" class="protocol-form-grid protocol-form-grid--compact" style="display:none;margin-top:0.9rem;">
                         <div><label for="protoRegName" style="font-weight:600;font-size:0.85rem;">Register name</label><input type="text" id="protoRegName" placeholder="e.g. PROSPERO, OSF" style="width:100%;box-sizing:border-box;"></div>
                         <div><label for="protoRegNumber" style="font-weight:600;font-size:0.85rem;">Registration number</label><input type="text" id="protoRegNumber" style="width:100%;box-sizing:border-box;"></div>
                         <div><label for="protoRegDate" style="font-weight:600;font-size:0.85rem;">Registration date</label><input type="date" id="protoRegDate" style="width:100%;box-sizing:border-box;"></div>
                     </div>
-                    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:0.9rem;margin-top:0.9rem;">
+                    <div class="protocol-form-grid protocol-form-grid--compact" style="margin-top:0.9rem;">
                         <div><label for="protoEffect" style="font-weight:600;font-size:0.85rem;">Effect measures <span style="color:#888;font-weight:400;">(item 12)</span></label><input type="text" id="protoEffect" placeholder="e.g. N/A — qualitative synthesis" style="width:100%;box-sizing:border-box;"></div>
                         <div><label for="protoRepBias" style="font-weight:600;font-size:0.85rem;">Reporting-bias method <span style="color:#888;font-weight:400;">(item 14)</span></label><input type="text" id="protoRepBias" placeholder="e.g. None performed" style="width:100%;box-sizing:border-box;"></div>
                         <div><label for="protoCertainty" style="font-weight:600;font-size:0.85rem;">Certainty assessment <span style="color:#888;font-weight:400;">(item 15)</span></label><input type="text" id="protoCertainty" placeholder="e.g. None / GRADE" style="width:100%;box-sizing:border-box;"></div>
