@@ -1,10 +1,10 @@
 # Review Sentinel Prime (RSP)
 
-![Review Sentinel Prime logo](static/images/logo.png)
+<p align="center"><img src="static/images/logo.png" alt="Review Sentinel Prime logo" width="360"></p>
 
 ## A locally-run, browser-based tool for Systematic Literature Reviews — no cloud account required
 
-v2.5.0 · Python 3.12 · Flask 3.1 · Docker ready
+v2.5.1 · Python 3.12 · Flask 3.1 · Docker ready
 
 ---
 
@@ -61,6 +61,13 @@ v2.5.0 · Python 3.12 · Flask 3.1 · Docker ready
 5. Export the replication package. Depending on the run, it includes `02_data/full_text_screening.csv`, `02_data/two_reviewer_screening.json`, `02_data/prisma_manual_evidence.json` and `05_evidence_checklist/researcher_checklist.json`; with AI agent screening, also `03_protocol/agent_prompts.md`, `02_data/agent_screening.json`, `02_data/agent_calibration.csv` and `02_data/agent_audit.csv`. Manual other-source counts are not individual full-text records. Missing or mismatched checklist evidence is marked unverified, not automatically confirmed.
 
 Run data, screening decisions and run-specific checklist evidence are removed when the run is deleted or pruned. Older browser-only checklist notes and manual evidence can be imported explicitly after checking that they belong to the run; checklist confirmations are not imported.
+
+---
+
+## What's New in v2.5.1
+
+- **Layout fixes** — the Review Protocol form fields on the PRISMA page now align in every row, and the exclusion-criteria checkboxes on the full-text screening page no longer get extra spacing.
+- **Documentation** — the Manual now explains the calibration **Target recall** for AI agent screening; the Docker guide's removal steps and the QA guide (macOS/Linux commands, recorded defects) were corrected.
 
 ---
 
@@ -274,7 +281,8 @@ ReviewSentinelPrime/
 ├── requirements.txt        # Python dependencies
 ├── run.sh / run.bat        # Run from a repository checkout (creates .venv, installs requirements, starts the app)
 ├── build-releases.sh/.ps1  # Stamp the version and build the release ZIPs
-├── index.html              # Quick-start launcher page (docs/index.html is the copy for docs/)
+├── index.html              # Quick-start launcher page
+├── docs/                   # Copy of the quick-start page (index.html) for the docs/ folder
 ├── templates/              # Jinja2 HTML templates (pages and the built-in manual)
 ├── static/                 # CSS, JavaScript, images
 ├── data/                   # Saved searches, API keys, results (created at runtime)

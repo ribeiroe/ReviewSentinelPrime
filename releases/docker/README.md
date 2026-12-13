@@ -1,4 +1,4 @@
-# Review Sentinel Prime v2.5.0 — User Guide
+# Review Sentinel Prime v2.5.1 — User Guide
 
 ![Review Sentinel Prime logo](../../static/images/logo.png)
 
@@ -186,7 +186,7 @@ If you ever want to remove Review Sentinel Prime from your computer:
 
 1. Stop the app first (see section 7 above).
 2. Open Docker Desktop.
-3. Go to **Images** in the left sidebar and delete the image named `reviewsentinel`.
+3. Go to **Containers** and delete `reviewsentinel-app` if it is still listed, then go to **Images** and delete the image whose name ends in `reviewsentinel`.
 4. Delete the app folder from your computer.
 5. Optionally, uninstall Docker Desktop from your system like any other program.
 
@@ -296,4 +296,4 @@ If the app does not start at all, send the same details to the support team, wit
 
 ---
 
-Review Sentinel Prime v2.5.0 — Systematic Literature Review Automation Platform
+Review Sentinel Prime v2.5.1 — Systematic Literature Review Automation Platform

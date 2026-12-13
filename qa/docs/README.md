@@ -41,6 +41,14 @@ Install the application dependencies and the test dependencies in your chosen Py
 pip install -r qa\requirements-test.txt
 ```
 
+On macOS/Linux, use the `.venv` that `run.sh` creates:
+
+```bash
+# From the repo root
+source .venv/bin/activate
+pip install -r requirements.txt -r qa/requirements-test.txt
+```
+
 ---
 
 ## Running the Tests
@@ -66,12 +74,20 @@ cd C:\...\ReviewSentinel\qa
 pytest --html=results/reports/report.html --self-contained-html --junit-xml=results/reports/junit.xml -v
 ```
 
+### Option C – pytest on macOS/Linux
+
+```bash
+# From the repo root, with the virtual environment active
+cd qa
+pytest
+```
+
 ### PRISMA guidance tests
 
 The PowerShell runner invokes pytest only. Run the JavaScript tests separately from the repository root:
 
 ```powershell
-node --test qa\tests\test_prisma_guidance.cjs
+node --test qa\tests\test_prisma_guidance.cjs   # macOS/Linux: qa/tests/test_prisma_guidance.cjs
 ```
 
 ---
@@ -102,7 +118,8 @@ qa/
 │   ├── raw/                     # Raw output artefacts (screenshots, etc.)
 │   └── reports/                 # HTML + JUnit XML reports
 ├── bugs/
-│   └── BUG_TEMPLATE.md          # Bug report template
+│   ├── BUG_TEMPLATE.md          # Bug report template
+│   └── BUG-001-IndexError-empty-hal-abstract.md  # Recorded defect
 ├── docs/
 │   └── README.md                # This file
 ├── pytest.ini                   # pytest configuration

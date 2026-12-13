@@ -1,4 +1,4 @@
-# Review Sentinel Prime v2.5.0 — Python Edition
+# Review Sentinel Prime v2.5.1 — Python Edition
 
 ![Review Sentinel Prime logo](../../static/images/logo.png)
 
@@ -78,11 +78,11 @@ sudo apt update && sudo apt install -y python3 python3-venv python3-pip
 
 ## 4. Step 2 — Extract the ZIP file
 
-1. Find the ZIP file you downloaded (e.g. `ReviewSentinel-v2.5.0-Python.zip`).
+1. Find the ZIP file you downloaded (e.g. `ReviewSentinel-v2.5.1-Python.zip`).
 2. **Right-click** the ZIP file and choose:
    - Windows: **Extract All…** → choose a location (e.g. your Desktop or Documents folder) → click **Extract**
    - macOS: **double-click** the ZIP file — it extracts automatically
-   - Linux: right-click → **Extract Here**, or run `unzip ReviewSentinel-v2.5.0-Python.zip`
+   - Linux: right-click → **Extract Here**, or run `unzip ReviewSentinel-v2.5.1-Python.zip`
 3. You should now have a folder called `ReviewSentinelPrime` (or similar). Open it.
 
 > **Do not run the app from inside the ZIP file.** Always extract it first.
@@ -267,4 +267,4 @@ If the app does not start at all, send the same details to the research team, wi
 
 ---
 
-Review Sentinel Prime v2.5.0 — Systematic Literature Review Automation Platform
+Review Sentinel Prime v2.5.1 — Systematic Literature Review Automation Platform

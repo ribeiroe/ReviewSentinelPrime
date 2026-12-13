@@ -33,7 +33,7 @@ from flask import Flask, render_template, request, jsonify, send_file, Response,
 app = Flask(__name__)
 app.config["TEMPLATES_AUTO_RELOAD"] = True
 
-RSP_VERSION = "v2.5.0"
+RSP_VERSION = "v2.5.1"
 
 @app.context_processor
 def inject_rsp_version():
